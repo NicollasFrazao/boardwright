@@ -29872,6 +29872,26 @@ var CREDENTIAL_PATHS = [
   "~/.composer/auth.json",
   "~/.config/composer/auth.json"
 ];
+var CREDENTIAL_ENV_VARS = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "AZURE_CLIENT_SECRET",
+  "ANTHROPIC_FOUNDRY_API_KEY",
+  "NPM_TOKEN",
+  "NODE_AUTH_TOKEN",
+  "COMPOSER_AUTH",
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "BOARDWRIGHT_GITHUB_TOKEN",
+  "BOARDWRIGHT_MERGE_TOKEN",
+  "BOARDWRIGHT_APP_PRIVATE_KEY"
+];
 var GLOB_SYNTAX = /[*?[{]/u;
 var FORBIDDEN_COMMAND = /\bgit\s+push\b|(?:^|[;&|(\s])gh\s/u;
 var MS_PER_MINUTE2 = 6e4;
@@ -30147,13 +30167,18 @@ function deny(reason) {
   };
 }
 function sandboxSettings(sandbox, environment = {}) {
+  const credentials = { envVars: CREDENTIAL_ENV_VARS.map((name) => ({
+    name,
+    mode: "deny"
+  })) };
   if (sandbox.allowUnixSockets !== true) {
     return {
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       filesystem: { denyRead: [...CREDENTIAL_PATHS] },
-      network: { allowedDomains: [...sandbox.allowedDomains] }
+      network: { allowedDomains: [...sandbox.allowedDomains] },
+      credentials
     };
   }
   const sshAgent = environment.SSH_AUTH_SOCK;
@@ -30171,7 +30196,8 @@ function sandboxSettings(sandbox, environment = {}) {
     network: {
       allowedDomains: [...sandbox.allowedDomains],
       allowAllUnixSockets: true
-    }
+    },
+    credentials
   };
 }
 function withoutTokens(environment) {

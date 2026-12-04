@@ -20,6 +20,7 @@ import {
 } from 'vitest';
 import {
   ClaudeAgentProvider,
+  CREDENTIAL_ENV_VARS,
   CREDENTIAL_PATHS,
   DANGEROUS_SOCKET_PATHS,
   guardTools,
@@ -682,13 +683,19 @@ describe('ClaudeAgentProvider: the sandbox', () => {
     allowedDomains: ['registry.npmjs.org'],
   };
 
-  it('runs shell commands in the SDK sandbox: no credential file, only the listed hosts, no way out', () => {
+  it('runs shell commands in the SDK sandbox: no credential file or variable, only the listed hosts, no way out', () => {
     expect(sandboxSettings(sandbox)).toEqual({
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       filesystem: { denyRead: [...CREDENTIAL_PATHS] },
       network: { allowedDomains: ['registry.npmjs.org'] },
+      credentials: {
+        envVars: CREDENTIAL_ENV_VARS.map((name) => ({
+          name,
+          mode: 'deny',
+        })),
+      },
     });
 
     expect(CREDENTIAL_PATHS).toEqual(expect.arrayContaining([
@@ -696,6 +703,15 @@ describe('ClaudeAgentProvider: the sandbox', () => {
       '~/.config/boardwright',
       '~/.ssh',
     ]));
+
+    expect(CREDENTIAL_ENV_VARS).toEqual(expect.arrayContaining([
+      'ANTHROPIC_API_KEY',
+      'CLAUDE_CODE_OAUTH_TOKEN',
+      'AWS_SECRET_ACCESS_KEY',
+      'BOARDWRIGHT_APP_PRIVATE_KEY',
+    ]));
+
+    expect(CREDENTIAL_ENV_VARS.some((name) => name.startsWith('DB_'))).toBe(false);
   });
 
   it('lets commands reach Unix sockets only when asked, hiding the dangerous ones and the SSH agent', () => {

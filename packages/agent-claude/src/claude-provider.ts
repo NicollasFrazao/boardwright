@@ -113,6 +113,32 @@ export const CREDENTIAL_PATHS: readonly string[] = [
   '~/.config/composer/auth.json',
 ];
 
+/**
+ * Credential variables a sandboxed shell command must not see: the agent's own (Claude Code still gets
+ * them, outside the sandbox), a cloud provider's, and the registries' and GitHub's tokens. The GitHub
+ * tokens are also removed from the agent's environment altogether.
+ */
+export const CREDENTIAL_ENV_VARS: readonly string[] = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+  'AWS_BEARER_TOKEN_BEDROCK',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'AZURE_CLIENT_SECRET',
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'NPM_TOKEN',
+  'NODE_AUTH_TOKEN',
+  'COMPOSER_AUTH',
+  'GITHUB_TOKEN',
+  'GH_TOKEN',
+  'BOARDWRIGHT_GITHUB_TOKEN',
+  'BOARDWRIGHT_MERGE_TOKEN',
+  'BOARDWRIGHT_APP_PRIVATE_KEY',
+];
+
 /** Where a glob pattern stops being a literal path. */
 const GLOB_SYNTAX = /[*?[{]/u;
 
@@ -534,8 +560,8 @@ function deny(reason: string): HookJSONOutput {
 }
 
 /**
- * The SDK's sandbox for the agent's shell commands: no credential file, only the listed hosts, and no
- * retry outside the sandbox. With `allowUnixSockets`, commands may connect to Unix sockets, and the
+ * The SDK's sandbox for the agent's shell commands: no credential file or credential variable, only the
+ * listed hosts, and no retry outside the sandbox. With `allowUnixSockets`, commands may connect to Unix sockets, and the
  * dangerous ones (and the SSH agent's directory) are hidden.
  *
  * @remarks
@@ -546,6 +572,11 @@ export function sandboxSettings(
   sandbox: AgentSandbox,
   environment: Readonly<Record<string, string | undefined>> = {},
 ): SandboxSettings {
+  const credentials = { envVars: CREDENTIAL_ENV_VARS.map((name) => ({
+    name,
+    mode: 'deny' as const,
+  })) };
+
   if (sandbox.allowUnixSockets !== true) {
     return {
       enabled: true,
@@ -553,6 +584,7 @@ export function sandboxSettings(
       allowUnsandboxedCommands: false,
       filesystem: { denyRead: [...CREDENTIAL_PATHS] },
       network: { allowedDomains: [...sandbox.allowedDomains] },
+      credentials,
     };
   }
 
@@ -573,6 +605,7 @@ export function sandboxSettings(
       allowedDomains: [...sandbox.allowedDomains],
       allowAllUnixSockets: true,
     },
+    credentials,
   };
 }
 

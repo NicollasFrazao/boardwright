@@ -73,8 +73,10 @@ The Claude provider (`packages/agent-claude/src/claude-provider.ts`) starts ever
 - shell commands in the Claude Code sandbox (`provider.sandbox`, on by default): they cannot read the
   usual credential files of the machine's home (the GitHub CLI's token, boardwright's App key, SSH and
   cloud keys, registry tokens), they reach only the listed hosts, and they cannot retry outside the
-  sandbox. On Linux it needs `bubblewrap` and `socat`; without them the session refuses to start rather
-  than run unsandboxed. `allowUnixSockets` (off by default) lets commands reach Unix sockets, such as a
+  sandbox. They also do not see the credential variables (`CREDENTIAL_ENV_VARS`: the agent's own
+  `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, a cloud provider's keys, the registries' and GitHub's
+  tokens), which Claude Code itself still receives outside the sandbox. On Linux it needs `bubblewrap`
+  and `socat`; without them the session refuses to start rather than run unsandboxed. `allowUnixSockets` (off by default) lets commands reach Unix sockets, such as a
   test database's; because the Linux sandbox cannot allow one socket by path, it allows every socket the
   files let a command reach, and the provider hides the dangerous ones: Docker and containerd, the
   user's runtime directories (the Claude sessions, D-Bus, GnuPG, SSH agents), the system D-Bus, X11,
