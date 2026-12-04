@@ -233,3 +233,65 @@ describe('formatTick: items outside the allowlist', () => {
     ]);
   });
 });
+
+describe('formatTick: items waiting for the trigger label', () => {
+  it('sums them up after the items outside the allowlist, each item once', () => {
+    const skip = (
+      repository: string,
+      number: number,
+      reason: 'repository-not-allowed' | 'not-triggered',
+    ): TickReport['entries'][number] => ({
+      stage: 'refine',
+      itemId: `item-${number}`,
+      issue: {
+        repository,
+        number,
+      },
+      action: {
+        kind: 'skip',
+        reason,
+      },
+      result: undefined,
+    });
+
+    expect(formatTick(
+      {
+        board: [],
+        entries: [
+          skip(
+            'acme/app',
+            2,
+            'not-triggered',
+          ),
+          skip(
+            'acme/other',
+            5,
+            'repository-not-allowed',
+          ),
+          {
+            stage: 'refine',
+            itemId: 'item',
+            issue,
+            action: {
+              kind: 'skip',
+              reason: 'in-flight',
+            },
+            result: undefined,
+          },
+          skip(
+            'acme/app',
+            3,
+            'not-triggered',
+          ),
+        ],
+      },
+      true,
+    ).split('\n')).toEqual([
+      'refine  acme/app#7  skip (in-flight)',
+      'Left alone: 1 item of repositories outside the allowlist.',
+      'Waiting for the trigger label: 2 items.',
+      '',
+      'Dry run: nothing was written.',
+    ]);
+  });
+});
