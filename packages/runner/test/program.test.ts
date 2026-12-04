@@ -398,7 +398,7 @@ describe('boardwright once --dry-run', () => {
       env,
     );
 
-    expect(env.out.join('\n')).toContain('implement  acme/app#7  skip (not-triggered)');
+    expect(env.out.join('\n')).toContain('Waiting for the trigger label: 1 item.');
   });
 
   it('says so when nothing is in a starting Status', async () => {
