@@ -27480,6 +27480,13 @@ var variableName = external_exports.string().regex(
 var verifyStage = external_exports.object({
   id: external_exports.literal("verify"),
   when: external_exports.object({ status: statusName }).prefault({ status: "In review" }),
+  /** Installs and builds first, with the network limited to `provider.sandbox.allowedDomains`. */
+  prepare: command.optional(),
+  /**
+   * Lets `start`, `run` and `stop` reach `provider.sandbox.allowedDomains`. Off by default: they reach only the
+   * local machine, so the check depends on nothing outside it; install in `prepare`.
+   */
+  allowNetwork: external_exports.boolean().default(false),
   /** Starts the application in the background, for as long as `run` runs; leave it out when `run` needs no server. */
   start: command.optional(),
   /** A local port `run` waits for until the started application accepts connections on it. */
@@ -29086,12 +29093,14 @@ async function runVerifyStage(dependencies, run3) {
         `${branch} moved from ${shortSha(pullRequest.headSha)} to ${shortSha(workspace.startSha)}; a later tick verifies the new head.`
       );
     }
-    const result = await dependencies.shell.run({
-      cwd: workspace.path,
-      script: buildVerifyScript(run3.stage),
-      timeoutMs: run3.timeoutMs,
-      passEnvironment: run3.stage.passEnvironment
-    });
+    const {
+      result,
+      command: command2
+    } = await runPhases(
+      dependencies,
+      run3,
+      workspace.path
+    );
     const verdict = result.exitCode === 0 ? "passed" : "failed";
     await dependencies.repoHost.addComment(
       {
@@ -29100,7 +29109,7 @@ async function runVerifyStage(dependencies, run3) {
       },
       verifyComment({
         pullRequest,
-        stage: run3.stage,
+        command: command2,
         result,
         verdict,
         timeoutMs: run3.timeoutMs
@@ -29113,6 +29122,45 @@ async function runVerifyStage(dependencies, run3) {
   } finally {
     await dependencies.workspaces.dispose(workspace);
   }
+}
+async function runPhases(dependencies, run3, cwd) {
+  const startedAt = dependencies.clock.now().getTime();
+  const stage2 = run3.stage;
+  if (stage2.prepare !== void 0) {
+    const prepared = await dependencies.shell.run({
+      cwd,
+      script: `# Built by the boardwright verify stage from the pipeline config.
+set -u
+(
+${stage2.prepare}
+)
+`,
+      timeoutMs: run3.timeoutMs,
+      passEnvironment: stage2.passEnvironment,
+      network: "allowed"
+    });
+    if (prepared.exitCode !== 0) {
+      return {
+        result: prepared,
+        command: `${firstLine(stage2.prepare)} (prepare)`
+      };
+    }
+  }
+  const remainingMs = run3.timeoutMs - (dependencies.clock.now().getTime() - startedAt);
+  return {
+    result: remainingMs <= 0 ? {
+      exitCode: void 0,
+      output: "",
+      isTimedOut: true
+    } : await dependencies.shell.run({
+      cwd,
+      script: buildVerifyScript(stage2),
+      timeoutMs: remainingMs,
+      passEnvironment: stage2.passEnvironment,
+      network: stage2.allowNetwork ? "allowed" : "local"
+    }),
+    command: firstLine(stage2.run)
+  };
 }
 function buildVerifyScript(stage2) {
   const lines2 = [
@@ -29178,7 +29226,7 @@ function waitForPortLines(port, readyTimeoutSeconds) {
 function verifyComment(input2) {
   const {
     pullRequest,
-    stage: stage2,
+    command: command2,
     result,
     verdict
   } = input2;
@@ -29190,7 +29238,7 @@ function verifyComment(input2) {
     }),
     `**boardwright verify** \xB7 ${verdict}`,
     "",
-    `${inlineCode2(stage2.run)} ${endOf(input2)} on ${shortSha(pullRequest.headSha)}.`,
+    `${inlineCode2(command2)} ${endOf(input2)} on ${shortSha(pullRequest.headSha)}.`,
     "",
     "<details><summary>Output (the last lines)</summary>",
     "",
@@ -29218,10 +29266,12 @@ function codeBlock(text) {
 ${text}
 ${fence}`;
 }
-function inlineCode2(command2) {
+function firstLine(command2) {
   const [first = ""] = command2.split("\n");
-  const shown = first === command2 ? first : `${first} \u2026`;
-  return shown.includes("`") ? `\`\` ${shown} \`\`` : `\`${shown}\``;
+  return first === command2 ? first : `${first} \u2026`;
+}
+function inlineCode2(text) {
+  return text.includes("`") ? `\`\` ${text} \`\`` : `\`${text}\``;
 }
 function shortSha(sha) {
   return sha.slice(
@@ -31098,6 +31148,7 @@ function lines(output2) {
 
 // packages/shell/src/sandboxed-shell.ts
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   mkdtemp,
   rm as rm2,
@@ -31121,6 +31172,7 @@ var BASE_VARIABLES = [
   "TZ"
 ];
 var SANDBOX_RUNTIME = "@anthropic-ai/sandbox-runtime";
+var COMMAND_ID_BYTES = 16;
 var DEFAULT_MAX_OUTPUT_CHARACTERS = 64e3;
 var DEFAULT_KILL_GRACE_MS = 5e3;
 var SandboxedShell = class {
@@ -31140,6 +31192,7 @@ var SandboxedShell = class {
       tmpdir(),
       "boardwright-verify-"
     ));
+    const commandId = randomBytes(COMMAND_ID_BYTES).toString("base64url");
     try {
       const script = join3(
         scratch,
@@ -31156,8 +31209,17 @@ var SandboxedShell = class {
         { filesystem: this.filesystem([
           request2.cwd,
           scratch
-        ]) }
+        ]) },
+        void 0,
+        void 0,
+        { commandId }
       );
+      if (request2.network === "allowed") {
+        runtime.registerCommandNetworkLists(
+          commandId,
+          { allowedDomains: [...this.options.sandbox.allowedDomains] }
+        );
+      }
       return await this.spawn({
         argv: wrapped.argv,
         cwd: request2.cwd,
@@ -31169,6 +31231,7 @@ var SandboxedShell = class {
         }
       });
     } finally {
+      runtime.unregisterCommandNetworkLists(commandId);
       await rm2(
         scratch,
         {
@@ -31195,7 +31258,8 @@ var SandboxedShell = class {
     this.ready ??= this.load().then(async (runtime) => {
       await runtime.initialize({
         network: {
-          allowedDomains: [...this.options.sandbox.allowedDomains],
+          // No outside host by default: a script that needs them gets them under its own id.
+          allowedDomains: [],
           deniedDomains: [],
           // The started application listens on the local machine, and the check connects to it.
           allowLocalBinding: true,

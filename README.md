@@ -238,30 +238,34 @@ agent's approval then stands in for a person's review, so turning it on is a tru
 
 Off unless the config lists it. When the pipeline's review approved the head of a pull request, it checks
 that head out on the runner's machine, starts the application, runs a check against it and posts the result
-on the pull request: the exit code of `run`, with the end of the output. A head is verified once; a failure
+on the pull request: the exit code of `run`, with the end of the output. `prepare` installs first with the
+allowed hosts; `start`, `run` and `stop` then reach only the local machine, so the result depends on
+nothing outside it ([ADR 0007](.context/docs/adr/0007-verify-checks-offline-after-a-prepare-phase.md)). A head is verified once; a failure
 goes back to the agent as feedback, and `require.verify` on the merge stage holds the merge until the head
 passes. The commands come only from the config, and run in Anthropic's sandbox runtime: the credential
 files and variables are out of reach, only the checkout is writable, and the network is
-`provider.sandbox.allowedDomains` plus the local machine, so Docker is not available to them
+`provider.sandbox.allowedDomains` for `prepare` and the local machine for the rest, so Docker is not available to them
 ([ADR 0006](.context/docs/adr/0006-verify-stage-runs-commands-in-a-sandbox.md)). It runs on the local
 runner, which needs bubblewrap, socat and ripgrep on Linux; `doctor` says what is missing.
 
 ```yaml
   - id: verify
+    prepare: composer install && npm ci   # optional: runs first, with provider.sandbox.allowedDomains
     start: php artisan serve --port=8000   # optional: runs in the background while `run` runs
     waitForPort: 8000                      # optional: wait until the application accepts connections
     readyTimeoutSeconds: 120
     run: make e2e                          # the check: exit 0 passes, anything else fails
     stop: php artisan cache:clear          # optional: runs after `run`, whatever happened
     passEnvironment: [DB_SOCKET]           # variables of the runner the commands see; never a credential
+    allowNetwork: false                    # start, run and stop reach only the local machine
     timeoutMinutes: 20
   - id: merge
     require:
       verify: true                         # merge only a head that passed verify
 ```
 
-The check decides alone, so make it repeatable: install from the lockfile, build the database and the data
-it needs from scratch, and depend on no outside service.
+The check decides alone, so make it repeatable: install from the lockfile in `prepare`, build the database
+and the data it needs from scratch, and depend on no outside service.
 
 ### The merge stage
 

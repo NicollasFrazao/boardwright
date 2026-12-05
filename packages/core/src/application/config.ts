@@ -193,6 +193,15 @@ const verifyStage = z.object({
   id: z.literal('verify'),
   when: z.object({ status: statusName }).prefault({ status: 'In review' }),
 
+  /** Installs and builds first, with the network limited to `provider.sandbox.allowedDomains`. */
+  prepare: command.optional(),
+
+  /**
+   * Lets `start`, `run` and `stop` reach `provider.sandbox.allowedDomains`. Off by default: they reach only the
+   * local machine, so the check depends on nothing outside it; install in `prepare`.
+   */
+  allowNetwork: z.boolean().default(false),
+
   /** Starts the application in the background, for as long as `run` runs; leave it out when `run` needs no server. */
   start: command.optional(),
 

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   mkdtemp,
   rm,
@@ -31,10 +32,15 @@ export interface SandboxRuntime {
     command: string,
     binShell: string,
     customConfig: Partial<SandboxRuntimeConfig>,
+    abortSignal: undefined,
+    cwd: undefined,
+    options: { readonly commandId: string },
   ): Promise<{
     readonly argv: string[];
     readonly env: Readonly<Record<string, string | undefined>>;
   }>;
+  registerCommandNetworkLists(commandId: string, lists: { allowedDomains: string[] }): void;
+  unregisterCommandNetworkLists(commandId: string): void;
 }
 
 /** The hosts the scripts may reach and whether they may use Unix sockets: the config's `provider.sandbox`. */
@@ -78,6 +84,9 @@ const BASE_VARIABLES: readonly string[] = [
 ];
 
 const SANDBOX_RUNTIME = '@anthropic-ai/sandbox-runtime';
+
+/** 128 bits, the least the runtime accepts for an id that carries a network list. */
+const COMMAND_ID_BYTES = 16;
 const DEFAULT_MAX_OUTPUT_CHARACTERS = 64_000;
 const DEFAULT_KILL_GRACE_MS = 5000;
 
@@ -113,6 +122,9 @@ export class SandboxedShell implements ShellPort {
       'boardwright-verify-',
     ));
 
+    // Unguessable: the proxy grants a script the hosts registered under the id it presents.
+    const commandId = randomBytes(COMMAND_ID_BYTES).toString('base64url');
+
     try {
       const script = join(
         scratch,
@@ -132,7 +144,17 @@ export class SandboxedShell implements ShellPort {
           request.cwd,
           scratch,
         ]) },
+        undefined,
+        undefined,
+        { commandId },
       );
+
+      if (request.network === 'allowed') {
+        runtime.registerCommandNetworkLists(
+          commandId,
+          { allowedDomains: [...this.options.sandbox.allowedDomains] },
+        );
+      }
 
       return await this.spawn({
         argv: wrapped.argv,
@@ -145,6 +167,8 @@ export class SandboxedShell implements ShellPort {
         },
       });
     } finally {
+      runtime.unregisterCommandNetworkLists(commandId);
+
       await rm(
         scratch,
         {
@@ -176,7 +200,8 @@ export class SandboxedShell implements ShellPort {
     this.ready ??= this.load().then(async (runtime) => {
       await runtime.initialize({
         network: {
-          allowedDomains: [...this.options.sandbox.allowedDomains],
+          // No outside host by default: a script that needs them gets them under its own id.
+          allowedDomains: [],
           deniedDomains: [],
           // The started application listens on the local machine, and the check connects to it.
           allowLocalBinding: true,

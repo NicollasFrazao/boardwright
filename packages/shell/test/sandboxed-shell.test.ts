@@ -37,7 +37,11 @@ class FakeRuntime implements SandboxRuntime {
   readonly wrapped: {
     readonly command: string;
     readonly customConfig: Partial<SandboxRuntimeConfig>;
+    readonly commandId: string;
   }[] = [];
+
+  /** Every registration and removal of a per-command network list, in order. */
+  readonly lists: string[] = [];
 
   failInitialize = false;
 
@@ -65,10 +69,25 @@ class FakeRuntime implements SandboxRuntime {
     };
   }
 
+  registerCommandNetworkLists(
+    commandId: string,
+    lists: { allowedDomains: string[] },
+  ): void {
+    this.lists.push(`register ${commandId} ${lists.allowedDomains.join(',')}`);
+  }
+
+  unregisterCommandNetworkLists(commandId: string): void {
+    this.lists.push(`unregister ${commandId}`);
+  }
+
+  // eslint-disable-next-line @typescript-eslint/max-params -- the sandbox runtime's own signature, which the fake stands in for
   wrapWithSandboxArgv(
     command: string,
     _binShell: string,
     customConfig: Partial<SandboxRuntimeConfig>,
+    _abortSignal: undefined,
+    _cwd: undefined,
+    options: { readonly commandId: string },
   ): Promise<{
     argv: string[];
     env: Record<string, string | undefined>;
@@ -76,6 +95,7 @@ class FakeRuntime implements SandboxRuntime {
     this.wrapped.push({
       command,
       customConfig,
+      commandId: options.commandId,
     });
 
     // The real runtime hands back the parent's environment with its proxy settings added.
@@ -133,6 +153,7 @@ describe('SandboxedShell', () => {
         'ANTHROPIC_API_KEY',
         'BOARDWRIGHT_APP_PRIVATE_KEY_FILE',
       ],
+      network: 'local',
     });
 
     expect(result.exitCode).toBe(4);
@@ -164,13 +185,14 @@ describe('SandboxedShell', () => {
         script: 'true',
         timeoutMs: 30_000,
         passEnvironment: [],
+        network: 'local',
       });
     }
 
     expect(runtime.initialized).toEqual([
       {
         network: {
-          allowedDomains: ['registry.npmjs.org'],
+          allowedDomains: [],
           deniedDomains: [],
           allowLocalBinding: true,
         },
@@ -199,6 +221,38 @@ describe('SandboxedShell', () => {
     expect(readdirSync(tmpdir()).filter((name) => scratch.endsWith(name))).toEqual([]);
   });
 
+  it('gives a script the allowed hosts only when it asks for them, under its own unguessable id, for as long as it runs', async () => {
+    const runtime = new FakeRuntime();
+    const shell = shellWith(runtime);
+
+    for (const network of [
+      'allowed',
+      'local',
+    ] as const) {
+      await shell.run({
+        cwd: checkout(),
+        script: 'true',
+        timeoutMs: 30_000,
+        passEnvironment: [],
+        network,
+      });
+    }
+
+    const [
+      allowed,
+      local,
+    ] = runtime.wrapped.map((entry) => entry.commandId);
+
+    expect(allowed?.length).toBeGreaterThanOrEqual(22);
+    expect(allowed).not.toBe(local);
+
+    expect(runtime.lists).toEqual([
+      `register ${allowed} registry.npmjs.org`,
+      `unregister ${allowed}`,
+      `unregister ${local}`,
+    ]);
+  });
+
   it('lets scripts use Unix sockets only when the config allows them, hiding the dangerous ones and the SSH agent', async () => {
     const runtime = new FakeRuntime();
 
@@ -210,6 +264,7 @@ describe('SandboxedShell', () => {
       script: 'true',
       timeoutMs: 30_000,
       passEnvironment: [],
+      network: 'local',
     });
 
     expect(runtime.initialized[0]?.network.allowAllUnixSockets).toBe(true);
@@ -229,6 +284,7 @@ describe('SandboxedShell', () => {
       script: 'echo before; sleep 30 & sleep 30',
       timeoutMs: 300,
       passEnvironment: [],
+      network: 'local',
     });
 
     expect(result).toEqual({
@@ -249,6 +305,7 @@ describe('SandboxedShell', () => {
       script: 'echo abcdefghijklmnopqrstuvwxyz',
       timeoutMs: 30_000,
       passEnvironment: [],
+      network: 'local',
     });
 
     expect(result.output).toBe('rstuvwxyz\n');
@@ -263,6 +320,7 @@ describe('SandboxedShell', () => {
       script: 'true',
       timeoutMs: 30_000,
       passEnvironment: [],
+      network: 'local',
     });
 
     expect(result.exitCode).toBeUndefined();
@@ -281,7 +339,8 @@ describe('SandboxedShell', () => {
       script: 'true',
       timeoutMs: 30_000,
       passEnvironment: [],
-    };
+      network: 'local',
+    } as const;
 
     await expect(shell.run(request)).rejects.toThrow('bwrap not found');
 
