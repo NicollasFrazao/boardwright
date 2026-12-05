@@ -14,6 +14,7 @@ Known gaps, each with the reason it is still open and the issue that closes it.
 
 | # | Gap | Why it is open | Closed by |
 | --- | --- | --- | --- |
+| TD-19 | `@anthropic-ai/sandbox-runtime` 0.0.83 depends on zod 3, which has a high advisory fixed only in zod 4 (GHSA-mrhx-c7xc-m3w5, memory use when validating oversized constrained collections). The root `overrides` gives it zod 4 in this repository (the real sandbox was checked with it), but npm ignores a dependency's `overrides`, so the published package still installs zod 3 under the runtime | The runtime only validates the config boardwright hands it, never outside input; there is no release of the runtime on zod 4 yet | — (a sandbox-runtime release on zod 4; then drop the override) |
 | TD-18 | The verify stage runs only on the local runner: the Action's bundle leaves the sandbox runtime out and does not install it | The runtime ships native helpers next to its files, and whether GitHub's runners allow its namespaces is unverified (TD-14) | — |
 | TD-17 | The verify stage's result is a marked comment, not a commit status or check run, so it does not show in the pull request's checks | A status needs `statuses: write` on the App, which only the owner can grant | — |
 | TD-16 | No agent gathers browser evidence (screenshots of the acceptance criteria) next to the verify stage's result | Out of #116's scope: it would only inform a person, never decide (ADR 0006) | — |
