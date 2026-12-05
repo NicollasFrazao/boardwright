@@ -62,3 +62,7 @@ its output to the agent, whose push is a new head that is reviewed and verified 
 - Two runners that claim the same attempt both write `started`; each re-reads the markers and only the
   earliest claim goes on.
 - A push rejected by the ruleset or the path denylist is a failed attempt, never retried with force.
+- A session whose structured report cannot be read is a failed attempt. Its comment says whether the
+  report was missing or which fields did not match (paths only, never values), and how the session ended
+  (terminal reason, stop reason, turns); the end of the agent's final text goes only to the runner's
+  standard error.
