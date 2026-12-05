@@ -15,3 +15,4 @@ same pull request.
 | [0005](./0005-github-app-as-the-pipeline-identity.md) | A GitHub App is the pipeline's own identity for what it says, reviews and merges |
 | [0006](./0006-verify-stage-runs-commands-in-a-sandbox.md) | The verify stage runs the config's commands locally, in a sandbox, and their exit code decides |
 | [0007](./0007-verify-checks-offline-after-a-prepare-phase.md) | The verify check reaches only the local machine; installing goes in a prepare phase (amends 0006) |
+| [0008](./0008-a-usage-limit-pauses-the-run-instead-of-failing-it.md) | A usage limit of the agent's provider pauses the run until its reset; it is not a failed attempt (extends the marker of 0001) |

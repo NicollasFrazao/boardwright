@@ -21,12 +21,14 @@ import {
   type BoardEntry,
 } from './board-hygiene.ts';
 import {
+  runsAnAgent,
   stageLimits,
   type PipelineConfig,
   type StageConfig,
 } from './config.ts';
 import type { StageOutcome } from './implement-stage.ts';
 import type {
+  AgentProvider,
   BoardItem,
   BoardPort,
   Clock,
@@ -66,6 +68,7 @@ export type SkipReason =
   | 'up-to-date'
   | 'gave-up'
   | 'awaiting-person'
+  | 'provider-paused'
   | 'plan-failed';
 
 /** What a tick decided for one item in one stage. */
@@ -120,22 +123,47 @@ export interface TickReport {
   /** What board hygiene changed before the stages ran. */
   readonly board: readonly BoardEntry[];
   readonly entries: readonly TickEntry[];
+
+  /**
+   * Set when the agent's provider refused a run for a usage limit, during this tick or before it: until
+   * then, no stage starts an agent session (ADR 0008).
+   */
+  readonly pausedUntil: Date | undefined;
 }
 
 /** How to run a tick. */
 export interface TickOptions {
   /** Decide without writing anything: no comment, no Status change, no agent. */
   readonly dryRun: boolean;
+
+  /** A pause of the provider a previous tick of the same process learned; the daemon carries it. */
+  readonly pausedUntil?: Date;
 }
+
+/** When the provider pauses without saying until when, the next agent run waits this long: 15 minutes. */
+export const DEFAULT_PAUSE_MS = 900_000;
 
 interface Plan {
   readonly action: PlannedAction;
   readonly issue: Issue | undefined;
+
+  /** The provider's pause this item's markers recorded, still in force. */
+  readonly pausedUntil?: Date;
+}
+
+/** What the items of one tick share: the run slots left and the provider's pause. */
+interface TickState {
+  readonly dryRun: boolean;
+  readonly slots: { remaining: number };
+  readonly pause: { until: Date | undefined };
 }
 
 interface StageInTick {
   readonly config: StageConfig;
   readonly handler: StageHandler;
+
+  /** The tick's pause of the provider, shared by every stage. */
+  readonly pause: TickState['pause'];
 }
 
 /**
@@ -145,6 +173,8 @@ interface StageInTick {
  * @remarks
  * Every action is safe to repeat. At most `concurrency` runs start per tick; the rest are reported as
  * deferred and picked up by a later tick. A failure on one item is reported and does not stop the others.
+ * Once the provider refuses a run for a usage limit, no other agent session starts until its reset time;
+ * stages without an agent go on.
  */
 export async function tick(
   dependencies: TickDependencies,
@@ -161,15 +191,30 @@ export async function tick(
   // The stages see the board as hygiene left it: a parent it moved is no longer where it was.
   const items = hygiene.hasChanges ? await dependencies.board.listItems() : listed;
   const entries: TickEntry[] = [];
-  const slots = { remaining: dependencies.config.concurrency };
+
+  const state: TickState = {
+    dryRun: options.dryRun,
+    slots: { remaining: dependencies.config.concurrency },
+    pause: { until: options.pausedUntil },
+  };
+
+  const watched = {
+    ...dependencies,
+    agent: watchForPause(
+      dependencies.agent,
+      dependencies.clock,
+      state.pause,
+    ),
+  };
 
   for (const config of dependencies.config.stages) {
     const stage = {
       config,
       handler: handlerFor(
-        dependencies,
+        watched,
         config,
       ),
+      pause: state.pause,
     };
 
     for (const item of items.filter((candidate) => candidate.status === config.when.status)) {
@@ -177,10 +222,7 @@ export async function tick(
         dependencies,
         stage,
         item,
-        {
-          dryRun: options.dryRun,
-          slots,
-        },
+        state,
       ));
     }
   }
@@ -188,17 +230,59 @@ export async function tick(
   return {
     board: hygiene.entries,
     entries,
+    pausedUntil: isPaused(
+      state.pause,
+      dependencies.clock.now(),
+    ) ? state.pause.until : undefined,
   };
+}
+
+/** The provider, wrapped to record a pause in the tick's state as soon as a run reports one. */
+function watchForPause(
+  agent: AgentProvider,
+  clock: Clock,
+  pause: TickState['pause'],
+): AgentProvider {
+  return {
+    async run(request) {
+      const result = await agent.run(request);
+
+      if (result.status === 'paused') {
+        extendPause(
+          pause,
+          result.resumeAt ?? new Date(clock.now().getTime() + DEFAULT_PAUSE_MS),
+        );
+      }
+
+      return result;
+    },
+  };
+}
+
+function extendPause(
+  pause: TickState['pause'],
+  until: Date,
+): void {
+  if (
+    pause.until === undefined
+    || until.getTime() > pause.until.getTime()
+  ) {
+    pause.until = until;
+  }
+}
+
+function isPaused(
+  pause: TickState['pause'],
+  now: Date,
+): boolean {
+  return pause.until !== undefined && now.getTime() < pause.until.getTime();
 }
 
 async function handleItem(
   dependencies: TickDependencies,
   stage: StageInTick,
   item: BoardItem,
-  state: {
-    readonly dryRun: boolean;
-    readonly slots: { remaining: number };
-  },
+  state: TickState,
 ): Promise<TickEntry> {
   const planned = await planSafely(
     dependencies,
@@ -206,8 +290,26 @@ async function handleItem(
     item,
   );
 
-  const action = takeSlot(
+  if (planned.plan.pausedUntil !== undefined) {
+    extendPause(
+      state.pause,
+      planned.plan.pausedUntil,
+    );
+  }
+
+  const isHeld = isPaused(
+    state.pause,
+    dependencies.clock.now(),
+  ) && needsAgent(
     planned.plan.action,
+    stage.config,
+  );
+
+  const action = takeSlot(
+    isHeld ? skip(
+      'provider-paused',
+      undefined,
+    ).action : planned.plan.action,
     state.slots,
   );
 
@@ -241,6 +343,14 @@ async function handleItem(
   );
 
   return entry;
+}
+
+/** Whether the action starts an agent session, which waits while the provider is paused; other stages go on. */
+function needsAgent(
+  action: PlannedAction,
+  stage: StageConfig,
+): boolean {
+  return action.kind === 'run' && runsAnAgent(stage);
 }
 
 function takeSlot(
@@ -357,6 +467,7 @@ async function planItem(
       stage.handler,
     ),
     issue,
+    ...decision.kind === 'paused' ? { pausedUntil: decision.until } : {},
   };
 }
 
@@ -424,6 +535,11 @@ function actionFor(
     case 'awaiting-person':
       return skip(
         'awaiting-person',
+        undefined,
+      ).action;
+    case 'paused':
+      return skip(
+        'provider-paused',
         undefined,
       ).action;
   }
@@ -608,14 +724,20 @@ async function runStage(
     issue,
   );
 
+  // The watched provider has recorded the pause by now; a stage that reports one without it waits the default.
+  const until = outcome.event === 'paused' ? stage.pause.until ?? new Date(dependencies.clock.now().getTime() + DEFAULT_PAUSE_MS) : undefined;
+
   await dependencies.repoHost.addComment(
     item.issue,
     markerComment(
       {
         ...marker,
         event: outcome.event,
+        ...until === undefined ? {} : { until },
       },
-      `Attempt ${run.attempt} of the ${stageId} stage ended: ${outcome.event}.\n\n${outcome.detail}`,
+      until === undefined
+        ? `Attempt ${run.attempt} of the ${stageId} stage ended: ${outcome.event}.\n\n${outcome.detail}`
+        : `Attempt ${run.attempt} of the ${stageId} stage paused: the agent's provider hit a usage limit. This does not count as an attempt; the pipeline starts it again after ${until.toISOString()}.\n\n${outcome.detail}`,
     ),
   );
 

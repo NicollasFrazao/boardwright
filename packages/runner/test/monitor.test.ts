@@ -29,6 +29,7 @@ function status(title = 'Roadmap'): PipelineStatus {
         failed: 0,
         blocked: 0,
         denied: 0,
+        paused: 0,
         gaveUp: 0,
       },
       waitingForTrigger: 0,

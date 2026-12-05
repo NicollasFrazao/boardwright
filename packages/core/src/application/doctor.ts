@@ -1,7 +1,8 @@
-import type {
-  PipelineConfig,
-  AgentStageConfig,
-  StageConfig,
+import {
+  runsAnAgent,
+  type PipelineConfig,
+  type AgentStageConfig,
+  type StageConfig,
 } from './config.ts';
 import type {
   AppInstallation,
@@ -303,10 +304,6 @@ async function checkMergeLabels(
   }
 
   return checks;
-}
-
-function runsAnAgent(stage: StageConfig): stage is AgentStageConfig {
-  return stage.id !== 'verify' && (stage.id !== 'merge' || stage.mode === 'agent');
 }
 
 async function checkContext(

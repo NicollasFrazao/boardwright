@@ -43,7 +43,11 @@ export function formatTick(
 ): string {
   const footer = isDryRun ? 'Dry run: nothing was written.' : 'Done.';
   const shown = report.entries.filter((entry) => summaryOf(entry) === undefined);
-  const summaries = describeSummaries(report.entries);
+
+  const summaries = [
+    ...describeSummaries(report.entries),
+    ...report.pausedUntil === undefined ? [] : [`The agent's provider is paused for a usage limit until ${report.pausedUntil.toISOString()}: no agent session starts before then.`],
+  ];
 
   if (
     shown.length === 0

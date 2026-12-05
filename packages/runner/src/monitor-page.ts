@@ -56,7 +56,7 @@ a:hover { text-decoration: underline; }
 .badge { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; background: var(--idle-bg); color: var(--muted); }
 .badge.succeeded { background: var(--ok-bg); color: var(--ok); }
 .badge.failed, .badge.denied, .badge.gave-up { background: var(--bad-bg); color: var(--bad); }
-.badge.blocked, .badge.stale { background: var(--warn-bg); color: var(--warn); }
+.badge.blocked, .badge.stale, .badge.paused { background: var(--warn-bg); color: var(--warn); }
 .badge.started { background: var(--live-bg); color: var(--live); }
 .empty { color: var(--muted); font-size: 13px; margin: 4px; }
 .column.is-empty { padding: 6px 10px; }

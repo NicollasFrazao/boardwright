@@ -79,6 +79,7 @@ export {
   type ParentToStart,
 } from './domain/board-hygiene.ts';
 export {
+  DEFAULT_PAUSE_MS,
   tick,
   type ExecutionResult,
   type PlannedAction,

@@ -15,6 +15,9 @@ export interface RunMarker {
   readonly runId: string;
   readonly attempt: number;
   readonly event: RunEvent;
+
+  /** For a `paused` run: when the provider takes runs again. */
+  readonly until?: Date;
 }
 
 /** A marker read back from a comment, with the time GitHub recorded it. */
@@ -25,7 +28,11 @@ export interface RecordedMarker extends RunMarker {
 
 const MARKER_VERSION = 1;
 
-const MARKER_PATTERN = /<!-- boardwright:run v=(?<version>\d+) stage=(?<stage>[a-z-]+) run=(?<runId>[\w-]+) attempt=(?<attempt>\d+) event=(?<event>[a-z-]+) -->/u;
+/**
+ * The marker's fields, in order. `until` is optional and only follows `paused`; a runner older than it
+ * does not match the marker and ignores it, the same as an unknown event (ADR 0008).
+ */
+const MARKER_PATTERN = /<!-- boardwright:run v=(?<version>\d+) stage=(?<stage>[a-z-]+) run=(?<runId>[\w-]+) attempt=(?<attempt>\d+) event=(?<event>[a-z-]+)(?: until=(?<until>[\dTZ:.-]+))? -->/u;
 
 const RUN_EVENTS: ReadonlySet<string> = new Set<RunEvent>([
   'started',
@@ -33,6 +40,7 @@ const RUN_EVENTS: ReadonlySet<string> = new Set<RunEvent>([
   'failed',
   'blocked',
   'denied',
+  'paused',
   'gave-up',
 ]);
 
@@ -42,7 +50,9 @@ function isRunEvent(value: string): value is RunEvent {
 
 /** Writes a marker as the hidden HTML comment that starts a marker comment. */
 export function formatMarker(marker: RunMarker): string {
-  return `<!-- boardwright:run v=${MARKER_VERSION} stage=${marker.stage} run=${marker.runId} attempt=${marker.attempt} event=${marker.event} -->`;
+  const until = marker.until === undefined ? '' : ` until=${marker.until.toISOString()}`;
+
+  return `<!-- boardwright:run v=${MARKER_VERSION} stage=${marker.stage} run=${marker.runId} attempt=${marker.attempt} event=${marker.event}${until} -->`;
 }
 
 /** Reads the marker in a comment body; `undefined` when there is none or its version is unknown. */
@@ -60,11 +70,14 @@ export function parseMarker(body: string): RunMarker | undefined {
     return undefined;
   }
 
+  const until = groups.until === undefined ? undefined : new Date(groups.until);
+
   return {
     stage: groups.stage,
     runId: groups.runId,
     attempt: Number(groups.attempt),
     event: groups.event,
+    ...until !== undefined && !Number.isNaN(until.getTime()) ? { until } : {},
   };
 }
 

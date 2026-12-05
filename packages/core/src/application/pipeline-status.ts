@@ -67,6 +67,9 @@ export interface RunTotals {
   readonly failed: number;
   readonly blocked: number;
   readonly denied: number;
+
+  /** Runs the provider refused for a usage limit; they are not attempts, so the success rate leaves them out. */
+  readonly paused: number;
   readonly gaveUp: number;
 }
 
@@ -125,6 +128,7 @@ const EVENT_TOTALS: Readonly<Record<RunEvent, keyof RunTotals>> = {
   'failed': 'failed',
   'blocked': 'blocked',
   'denied': 'denied',
+  'paused': 'paused',
   'gave-up': 'gaveUp',
 };
 
@@ -368,6 +372,7 @@ function totalsOf(runs: readonly RunRecord[]): RunTotals {
     failed: 0,
     blocked: 0,
     denied: 0,
+    paused: 0,
     gaveUp: 0,
   };
 
