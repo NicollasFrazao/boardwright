@@ -50,6 +50,9 @@ export interface StatusItem {
   /** Whether a stage has a run started and not yet stale. */
   readonly isInFlight: boolean;
 
+  /** Whether the issue is closed and its newest run event is inside the window: what `doneInWindow` counts. */
+  readonly isDoneInWindow: boolean;
+
   /** The newest run event of any stage; `undefined` when the pipeline never ran on the issue. */
   readonly lastRun: Omit<RunRecord, 'issue' | 'title'> | undefined;
 
@@ -76,7 +79,10 @@ export interface PipelineStatus {
   readonly statuses: readonly string[];
   readonly items: readonly StatusItem[];
 
-  /** The newest run events across the released issues, newest first. */
+  /**
+   * The newest runs across the released issues, newest first: one record per run (an issue's stage and
+   * attempt), holding that run's latest event.
+   */
   readonly recentRuns: readonly RunRecord[];
   readonly counts: {
     readonly inFlight: number;
@@ -101,6 +107,8 @@ export interface PipelineStatus {
 /** How much the status reads and returns. */
 export interface PipelineStatusOptions {
   readonly windowDays: number;
+
+  /** How many runs `recentRuns` holds; a run counts once, however many events it recorded. */
   readonly recentRunLimit: number;
 }
 
@@ -181,8 +189,11 @@ export async function pipelineStatus(
     summary,
   }) => readItem(
     dependencies,
-    item,
-    summary,
+    {
+      item,
+      summary,
+      windowStart,
+    },
   )));
 
   const runs = read.flatMap((entry) => entry.runs).sort((
@@ -195,15 +206,13 @@ export async function pipelineStatus(
     boardTitle: description.title,
     statuses: description.statusOptions ?? [],
     items: read.map((entry) => entry.item),
-    recentRuns: runs.slice(
+    recentRuns: latestEventPerRun(runs).slice(
       0,
       options.recentRunLimit,
     ),
     counts: {
       inFlight: read.filter((entry) => entry.item.isInFlight).length,
-      doneInWindow: read.filter((entry) => !entry.item.isOpen
-        && entry.item.lastRun !== undefined
-        && entry.item.lastRun.recordedAt >= windowStart).length,
+      doneInWindow: read.filter((entry) => entry.item.isDoneInWindow).length,
       byStatus: countByStatus(read.map((entry) => entry.item)),
       runsInWindow: totalsOf(runs.filter((run) => run.recordedAt >= windowStart)),
       waitingForTrigger: summaries.filter((summary) => summary.isOpen
@@ -233,10 +242,19 @@ async function summaryOf(
   };
 }
 
+interface ItemToRead {
+  readonly item: BoardItem;
+  readonly summary: IssueSummary;
+  readonly windowStart: Date;
+}
+
 async function readItem(
   dependencies: PipelineStatusDependencies,
-  item: BoardItem,
-  summary: IssueSummary,
+  {
+    item,
+    summary,
+    windowStart,
+  }: ItemToRead,
 ): Promise<ReadItem> {
   const {
     config,
@@ -286,6 +304,8 @@ async function readItem(
     ),
   ).kind === 'in-flight');
 
+  const lastRun = lastRunOf(runs[0]);
+
   return {
     item: {
       issue: item.issue,
@@ -293,7 +313,10 @@ async function readItem(
       status: item.status,
       isOpen: summary.isOpen,
       isInFlight,
-      lastRun: lastRunOf(runs[0]),
+      isDoneInWindow: !summary.isOpen
+        && lastRun !== undefined
+        && lastRun.recordedAt >= windowStart,
+      lastRun,
       pullRequest,
     },
     runs,
@@ -307,6 +330,23 @@ function lastRunOf(run: RunRecord | undefined): StatusItem['lastRun'] {
     event: run.event,
     recordedAt: run.recordedAt,
   };
+}
+
+/** Keeps the newest event of each run (an issue's stage and attempt); `runs` is sorted newest first. */
+function latestEventPerRun(runs: readonly RunRecord[]): RunRecord[] {
+  const seen = new Set<string>();
+
+  return runs.filter((run) => {
+    const key = `${run.issue.repository}#${run.issue.number}:${run.stage}:${run.attempt}`;
+
+    if (seen.has(key)) {
+      return false;
+    }
+
+    seen.add(key);
+
+    return true;
+  });
 }
 
 function countByStatus(items: readonly StatusItem[]): Record<string, number> {

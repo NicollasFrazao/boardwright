@@ -153,6 +153,7 @@ describe('pipelineStatus', () => {
         status: 'Ready',
         isOpen: true,
         isInFlight: false,
+        isDoneInWindow: false,
         lastRun: {
           stage: 'implement',
           attempt: 1,
@@ -171,6 +172,7 @@ describe('pipelineStatus', () => {
         status: 'Done',
         isOpen: false,
         isInFlight: false,
+        isDoneInWindow: true,
         lastRun: {
           stage: 'implement',
           attempt: 1,
@@ -183,7 +185,6 @@ describe('pipelineStatus', () => {
 
     expect(status.recentRuns.map((run) => `${run.issue.number}:${run.event}`)).toEqual([
       '7:succeeded',
-      '7:started',
       '8:succeeded',
     ]);
 
@@ -264,6 +265,104 @@ describe('pipelineStatus', () => {
     });
 
     expect(status.windowDays).toBe(7);
+  });
+
+  it('marks a closed issue done in the window only when its newest run event is inside it', async () => {
+    const world = board();
+
+    mark(
+      world,
+      CLOSED,
+      {
+        stage: 'implement',
+        attempt: 1,
+        event: 'succeeded',
+      },
+      10 * DAY,
+    );
+
+    const status = await pipelineStatus(dependenciesOf(world));
+
+    expect(status.items.map((item) => item.isDoneInWindow)).toEqual([
+      false,
+      false,
+    ]);
+
+    expect(status.counts.doneInWindow).toBe(0);
+  });
+
+  it('lists each run once, with its latest event, and counts the limit in runs', async () => {
+    const world = board();
+
+    mark(
+      world,
+      ISSUE,
+      {
+        stage: 'implement',
+        attempt: 2,
+        event: 'started',
+      },
+      4 * HOUR,
+    );
+
+    mark(
+      world,
+      ISSUE,
+      {
+        stage: 'implement',
+        attempt: 2,
+        event: 'failed',
+      },
+      3 * HOUR,
+    );
+
+    mark(
+      world,
+      CLOSED,
+      {
+        stage: 'implement',
+        attempt: 2,
+        event: 'started',
+      },
+      2 * HOUR,
+    );
+
+    mark(
+      world,
+      CLOSED,
+      {
+        stage: 'implement',
+        attempt: 2,
+        event: 'succeeded',
+      },
+      HOUR,
+    );
+
+    mark(
+      world,
+      ISSUE,
+      {
+        stage: 'implement',
+        attempt: 1,
+        event: 'failed',
+      },
+      5 * HOUR,
+    );
+
+    const status = await pipelineStatus(
+      dependenciesOf(world),
+      {
+        windowDays: 7,
+        recentRunLimit: 2,
+      },
+    );
+
+    expect(status.recentRuns.map((run) => `${run.issue.number}:${run.attempt}:${run.event}`)).toEqual([
+      '8:2:succeeded',
+      '7:2:failed',
+    ]);
+
+    expect(status.counts.runsInWindow.started).toBe(2);
   });
 
   it('treats a run started longer ago than the stale limit as no longer in flight', async () => {
