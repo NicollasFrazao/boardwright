@@ -3,6 +3,7 @@ import type {
   IssueRef,
   RunEvent,
 } from '../domain/pipeline.ts';
+import { parseMergeMarker } from '../domain/merge-policy.ts';
 import { decideRun } from '../domain/run-decision.ts';
 import {
   parseMarker,
@@ -40,6 +41,28 @@ export interface RunRecord {
   readonly recordedAt: Date;
 }
 
+/** Why an open item waits for a person, and what the pipeline said. */
+export interface NeedsPerson {
+  /**
+   * `blocked`: the agent asked a question; `denied`: the change touched a denied path; `gave-up`: the
+   * attempts ran out; `merge-held`: the merge stage will not merge the pull request's head.
+   */
+  readonly reason: 'blocked' | 'denied' | 'gave-up' | 'merge-held';
+
+  /** For `merge-held`, the merge policy's failure codes (for example `denied-paths`); empty otherwise. */
+  readonly codes: readonly string[];
+}
+
+/** A run that started and is not stale yet. */
+export interface InFlightRun {
+  readonly stage: string;
+  readonly attempt: number;
+  readonly startedAt: Date;
+
+  /** When the stage's timeout ends the run. */
+  readonly timeoutAt: Date;
+}
+
 /** An issue released to the pipeline: on the board, in an allowlisted repository, with the trigger label. */
 export interface StatusItem {
   readonly issue: IssueRef;
@@ -58,6 +81,12 @@ export interface StatusItem {
 
   /** The open pull request of the implement branch; only looked up for open issues. */
   readonly pullRequest: PullRequest | undefined;
+
+  /** The run in flight, when there is one. */
+  readonly inFlight: InFlightRun | undefined;
+
+  /** Set when the open item waits for a person. */
+  readonly needsPerson: NeedsPerson | undefined;
 }
 
 /** The outcomes of the runs that ended in the window. */
@@ -293,20 +322,11 @@ async function readItem(
     right,
   ) => right.recordedAt.getTime() - left.recordedAt.getTime());
 
-  const isInFlight = config.stages.some((stage) => decideRun(
-    readMarkers(
-      comments,
-      stage.id,
-    ),
-    {
-      now: clock.now(),
-      isResultInPlace: false,
-    },
-    stageLimits(
-      config,
-      stage,
-    ),
-  ).kind === 'in-flight');
+  const inFlight = inFlightRunOf(
+    config,
+    comments,
+    clock.now(),
+  );
 
   const lastRun = lastRunOf(runs[0]);
 
@@ -316,15 +336,129 @@ async function readItem(
       title: summary.title,
       status: item.status,
       isOpen: summary.isOpen,
-      isInFlight,
+      isInFlight: inFlight !== undefined,
       isDoneInWindow: !summary.isOpen
         && lastRun !== undefined
         && lastRun.recordedAt >= windowStart,
       lastRun,
       pullRequest,
+      inFlight,
+      needsPerson: summary.isOpen && inFlight === undefined ? await needsPersonOf(
+        dependencies,
+        {
+          repository: item.issue.repository,
+          lastRun,
+          pullRequest,
+        },
+      ) : undefined,
     },
     runs,
   };
+}
+
+/** The first stage with a run in flight, with its start and the end of its timeout. */
+function inFlightRunOf(
+  config: PipelineConfig,
+  comments: Parameters<typeof readMarkers>[0],
+  now: Date,
+): InFlightRun | undefined {
+  for (const stage of config.stages) {
+    const markers = readMarkers(
+      comments,
+      stage.id,
+    );
+
+    const limits = stageLimits(
+      config,
+      stage,
+    );
+
+    const decision = decideRun(
+      markers,
+      {
+        now,
+        isResultInPlace: false,
+      },
+      limits,
+    );
+
+    if (decision.kind === 'in-flight') {
+      const started = markers.find((marker) => marker.runId === decision.runId && marker.event === 'started');
+
+      if (started !== undefined) {
+        return {
+          stage: stage.id,
+          attempt: started.attempt,
+          startedAt: started.recordedAt,
+          timeoutAt: new Date(started.recordedAt.getTime() + limits.timeoutMs),
+        };
+      }
+    }
+  }
+
+  return undefined;
+}
+
+const PERSON_EVENTS = new Set<RunEvent>([
+  'blocked',
+  'denied',
+  'gave-up',
+]);
+
+/**
+ * Why the open item waits for a person: its newest run ended asking for one, or the merge stage's newest
+ * audit of the pull request's current head blocked it. The audit is only read when a merge stage runs.
+ */
+async function needsPersonOf(
+  dependencies: PipelineStatusDependencies,
+  {
+    repository,
+    lastRun,
+    pullRequest,
+  }: {
+    readonly repository: string;
+    readonly lastRun: StatusItem['lastRun'];
+    readonly pullRequest: PullRequest | undefined;
+  },
+): Promise<NeedsPerson | undefined> {
+  if (
+    lastRun !== undefined
+    && PERSON_EVENTS.has(lastRun.event)
+  ) {
+    return {
+      reason: lastRun.event as NeedsPerson['reason'],
+      codes: [],
+    };
+  }
+
+  if (
+    pullRequest === undefined
+    || !dependencies.config.stages.some((stage) => stage.id === 'merge')
+  ) {
+    return undefined;
+  }
+
+  const audits = (await dependencies.repoHost.listComments({
+    repository,
+    number: pullRequest.number,
+  })).flatMap((comment) => {
+    const marker = parseMergeMarker(comment.body);
+
+    return marker === undefined ? [] : [{
+      marker,
+      at: comment.createdAt.getTime(),
+    }];
+  }).sort((
+    left,
+    right,
+  ) => left.at - right.at);
+
+  const latest = audits.at(-1)?.marker;
+
+  return latest?.decision === 'blocked' && latest.headSha === pullRequest.headSha ? {
+    reason: 'merge-held',
+    codes: latest.key.split('+').filter((code) => code !== ''),
+  } : undefined;
 }
 
 function lastRunOf(run: RunRecord | undefined): StatusItem['lastRun'] {

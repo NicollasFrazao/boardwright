@@ -33,7 +33,7 @@ laptop and in GitHub Actions.
 | Package | Layer | Responsibility | Issue |
 | --- | --- | --- | --- |
 | `packages/core` (`src/domain`) | Domain | Work items, stages, run markers, guard-rail and merge-policy rules; pure | #3 |
-| `packages/core` (`src/application`) | Application | Config schema (zod), ports, `tick()`, and `pipelineStatus()`, the read-only view of the board and the run markers behind `serve` | #3, #107 |
+| `packages/core` (`src/application`) | Application | Config schema (zod), ports, `tick()`, and `pipelineStatus()`, the read-only view of the board, the run markers and the merge audits behind `serve` (the run in flight, and why an item needs a person) | #3, #107 |
 | `packages/context` | Infrastructure | `ContextProvider`: the repository's dotcontext base, or `AGENTS.md`/`CLAUDE.md` | #3 |
 | `packages/github` | Infrastructure | `BoardPort` on a Projects v2 board of a user or an organization (GraphQL); `RepoHostPort` on the REST API: issues, comments, the labeller from the issue's events, pull requests, labels, files | #4 |
 | `packages/git` | Infrastructure | `WorkspacePort` on the git CLI: a cached clone per repository, a worktree per run, push without force | #5 |
