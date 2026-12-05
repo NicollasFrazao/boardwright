@@ -49,6 +49,7 @@ npm run boardwright -- init --owner <login> --project <number> --repository <own
 npm run boardwright -- doctor               # config vs board and repositories; exit 1 on a failure
 npm run boardwright -- once --dry-run       # what one tick would do; writes nothing
 npm run boardwright -- run --interval 60    # ticks until Ctrl+C; JSON logs on stderr
+npm run boardwright -- serve                # read-only monitoring screen on http://127.0.0.1:4317/
 ```
 
 `--config <path>` reads another file; `--json` prints the report as JSON; `--version` (or `-v`) prints

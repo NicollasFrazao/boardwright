@@ -113,6 +113,18 @@ is wrong the day it is written.
 - A workflow that runs the Action on `pull_request` from a fork gets no secrets, so the tick fails on the
   missing token. Never run it on `pull_request_target`: the board token would meet untrusted code.
 
+## The monitoring screen
+
+`boardwright serve` (`packages/runner/src/monitor.ts`) is a local, read-only HTTP server:
+
+- It binds to `127.0.0.1` only and answers `GET /` and `GET /api/status`; any other method is refused.
+- It answers only requests whose `Host` is its own address (`127.0.0.1:<port>` or `localhost:<port>`),
+  so a web page that rebinds its domain to the machine cannot read the status (DNS rebinding).
+- The status carries issue titles, Status, run markers and pull request links, never a token. It is
+  read with the same trusted-author rule as the stages, so an untrusted comment cannot fake a run.
+- The page is self-contained, under a `default-src 'none'` content security policy, and sets every
+  value from GitHub as text, never as HTML.
+
 ## Releases
 
 The npm package is published only by `release.yml`, through npm trusted publishing: npm accepts the

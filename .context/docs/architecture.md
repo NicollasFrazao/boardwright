@@ -33,12 +33,12 @@ laptop and in GitHub Actions.
 | Package | Layer | Responsibility | Issue |
 | --- | --- | --- | --- |
 | `packages/core` (`src/domain`) | Domain | Work items, stages, run markers, guard-rail and merge-policy rules; pure | #3 |
-| `packages/core` (`src/application`) | Application | Config schema (zod), ports, `tick()` | #3 |
+| `packages/core` (`src/application`) | Application | Config schema (zod), ports, `tick()`, and `pipelineStatus()`, the read-only view of the board and the run markers behind `serve` | #3, #107 |
 | `packages/context` | Infrastructure | `ContextProvider`: the repository's dotcontext base, or `AGENTS.md`/`CLAUDE.md` | #3 |
 | `packages/github` | Infrastructure | `BoardPort` on a Projects v2 board of a user or an organization (GraphQL); `RepoHostPort` on the REST API: issues, comments, the labeller from the issue's events, pull requests, labels, files | #4 |
 | `packages/git` | Infrastructure | `WorkspacePort` on the git CLI: a cached clone per repository, a worktree per run, push without force | #5 |
 | `packages/agent-claude` | Infrastructure | `AgentProvider` on the Claude Agent SDK: a closed tool list, a `PreToolUse` guard, a token-free environment, a structured report | #5 |
-| `packages/runner` | Interface | CLI: `doctor`, `once` (with `--dry-run`), `init`, and the daemon `run`: ticks on an interval with exponential backoff while ticks fail (up to 15 minutes), stops after the current tick on SIGINT/SIGTERM, and holds a lock file per board so a second runner on the machine refuses to start | #4, #5, #8 |
+| `packages/runner` | Interface | CLI: `doctor`, `once` (with `--dry-run`), `init`, `serve` (the monitoring screen: a page and `/api/status` on `127.0.0.1`, the status cached for a minute), and the daemon `run`: ticks on an interval with exponential backoff while ticks fail (up to 15 minutes), stops after the current tick on SIGINT/SIGTERM, and holds a lock file per board so a second runner on the machine refuses to start | #4, #5, #8 |
 | `packages/testing` | (tests only) | Fakes of every port and a replay of the GitHub API; no `src` may import it | #4 |
 | `action.yml`, `packages/runner/src/action.ts` | Interface | GitHub Action: one `once` per workflow run, from the bundle in `dist/` (see [tooling.md](tooling.md), "The Action's build") | #8 |
 

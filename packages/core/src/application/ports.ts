@@ -17,6 +17,16 @@ export interface BoardItem {
 
   /** The issue's parent, when it is a sub-issue. */
   readonly parent?: IssueRef;
+
+  /** The issue's title, labels and state, when the adapter read them with the item. */
+  readonly summary?: IssueSummary;
+}
+
+/** What the board can tell about an item's issue without reading the issue itself. */
+export interface IssueSummary {
+  readonly title: string;
+  readonly labels: readonly string[];
+  readonly isOpen: boolean;
 }
 
 /** The board: a GitHub Project (v2) and its Status field. */
