@@ -80,7 +80,9 @@ doing the work twice:
 5. Check the diff against the path denylist, push without force and open (or find) the pull request.
 6. Write the outcome marker and move the Status: `succeeded` → `done`; `failed` → back to `when` for the
    next attempt; `blocked` (the agent asked a question) or `denied` (a denied path) → `blocked`, for a
-   person.
+   person. When `blocked` is the stage's own `when` Status (a board without a separate column), the card
+   does not move, so `decideRun` returns `awaiting-person` until a person adds the trigger label again
+   after the run's end (`LabelActor.labelledAt`); the tick skips the item meanwhile.
 
 At most `concurrency` runs start per tick; the rest are reported as `deferred`. An error on one item is
 reported for that item and the tick goes on. `tick(dependencies, { dryRun: true })` plans without

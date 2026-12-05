@@ -137,6 +137,7 @@ describe('tick: who may start an agent', () => {
         {
           login: 'stranger',
           permission,
+          labelledAt: new Date('2026-01-01T00:00:00Z'),
         },
       );
     }
@@ -261,6 +262,7 @@ describe('tick: idempotency and concurrency', () => {
       {
         login: 'maintainer',
         permission: 'write',
+        labelledAt: new Date('2026-01-01T00:00:00Z'),
       },
     );
 

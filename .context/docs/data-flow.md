@@ -57,7 +57,8 @@ its output to the agent, whose push is a new head that is reviewed and verified 
   next tick counts it as an attempt and starts the next one, up to `maxAttempts`, then writes `gave-up`
   and moves the card to the `blocked` Status.
 - A failed run goes back to the `when` Status and is retried by the next tick; a blocked or denied run
-  goes to the `blocked` Status and waits for a person.
+  goes to the `blocked` Status and waits for a person. When `blocked` is the stage's own `when` Status,
+  the card stays and the stage skips it (`awaiting-person`) until a person adds the trigger label again.
 - Two runners that claim the same attempt both write `started`; each re-reads the markers and only the
   earliest claim goes on.
 - A push rejected by the ruleset or the path denylist is a failed attempt, never retried with force.

@@ -160,6 +160,86 @@ describe('the refine stage', () => {
     expect(events(world).at(-1)).toBe(event);
   });
 
+  it('waits for a person after a blocked run when the card stays where the stage starts, and goes on once the label is added again', async () => {
+    const world = refineWorld({
+      stages: [
+        {
+          id: 'refine',
+          when: { status: 'Todo' },
+          blocked: { status: 'Todo' },
+        },
+      ],
+    });
+
+    world.board.items[0] = {
+      itemId: 'item-7',
+      status: 'Todo',
+      issue: ISSUE,
+    };
+
+    world.agent.result = {
+      ...world.agent.result,
+      status: 'blocked',
+      summary: 'It starts only after L3 is merged.',
+      plan: undefined,
+    };
+
+    expect((await tick(world.dependencies)).entries[0]?.result).toMatchObject({ outcome: { event: 'blocked' } });
+    expect(world.board.statusOf('item-7')).toBe('Todo');
+
+    world.clock.advance(60_000);
+
+    expect((await tick(world.dependencies)).entries[0]?.action).toEqual({
+      kind: 'skip',
+      reason: 'awaiting-person',
+    });
+
+    world.clock.advance(60_000);
+
+    world.repoHost.labelActors.set(
+      'acme/app#7',
+      {
+        login: 'maintainer',
+        permission: 'maintain',
+        labelledAt: world.clock.now(),
+      },
+    );
+
+    world.clock.advance(1000);
+
+    expect((await tick(world.dependencies)).entries[0]?.action).toEqual({
+      kind: 'run',
+      attempt: 2,
+    });
+  });
+
+  it('says how a person lets a blocked refine try again when it blocks in the Status it starts from', async () => {
+    const world = refineWorld({
+      stages: [
+        {
+          id: 'refine',
+          when: { status: 'Todo' },
+          blocked: { status: 'Todo' },
+        },
+      ],
+    });
+
+    const report = await diagnose({
+      config: world.dependencies.config,
+      board: world.board,
+      repoHost: world.repoHost,
+      context: world.context,
+    });
+
+    expect(report.checks.filter((check) => check.subject === 'stage refine')).toEqual([
+      {
+        subject: 'stage refine',
+        status: 'warn',
+        detail: 'blocked.status is "Todo", the Status the stage starts from: a blocked or denied run waits there until a person adds the trigger label again.',
+      },
+    ]);
+  });
+
   it('needs its three Status on the board', async () => {
     const world = refineWorld();
 

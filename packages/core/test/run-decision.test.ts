@@ -224,6 +224,87 @@ describe('decideRun', () => {
   });
 });
 
+describe('decideRun: a run that asked for a person', () => {
+  function endedWith(event: RunEvent): RecordedMarker[] {
+    return [
+      recorded(
+        'run-1',
+        1,
+        'started',
+      ),
+      recorded(
+        'run-1',
+        1,
+        event,
+        10,
+      ),
+    ];
+  }
+
+  function minutes(count: number): Date {
+    return new Date(START.getTime() + count * MINUTE);
+  }
+
+  it.each([
+    'blocked',
+    'denied',
+  ] as const)('waits after a %s run while the trigger label is no newer than the run\'s end', (event) => {
+    for (const triggeredAt of [
+      undefined,
+      minutes(-5),
+      minutes(10),
+    ]) {
+      expect(decideRun(
+        endedWith(event),
+        {
+          ...facts(60),
+          personSignal: { triggeredAt },
+        },
+        limits,
+      )).toEqual({ kind: 'awaiting-person' });
+    }
+  });
+
+  it('starts the next attempt once a person adds the trigger label again', () => {
+    expect(decideRun(
+      endedWith('blocked'),
+      {
+        ...facts(60),
+        personSignal: { triggeredAt: minutes(30) },
+      },
+      limits,
+    )).toEqual({
+      kind: 'start',
+      attempt: 2,
+    });
+  });
+
+  it('retries a blocked run as before when the stage moves the card away (no signal to wait for)', () => {
+    expect(decideRun(
+      endedWith('blocked'),
+      facts(60),
+      limits,
+    )).toEqual({
+      kind: 'start',
+      attempt: 2,
+    });
+  });
+
+  it('never waits for a person after a failure, which the next tick retries', () => {
+    expect(decideRun(
+      endedWith('failed'),
+      {
+        ...facts(60),
+        personSignal: { triggeredAt: undefined },
+      },
+      limits,
+    )).toEqual({
+      kind: 'start',
+      attempt: 2,
+    });
+  });
+});
+
 describe('isClaimWinner', () => {
   const markers = [
     recorded(

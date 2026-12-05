@@ -45,11 +45,13 @@ function hostWith(routes: ReplayRoute[]): {
 function labeled(
   login: string,
   label: string,
+  createdAt = '2026-12-05T10:00:00Z',
 ): unknown {
   return {
     event: 'labeled',
     actor: { login },
     label: { name: label },
+    created_at: createdAt,
   };
 }
 
@@ -188,10 +190,12 @@ describe('GitHubRepoHost: who released the issue', () => {
       labeled(
         'maintainer',
         'agent',
+        '2026-12-05T11:00:00Z',
       ),
       labeled(
         'someone-else',
         'bug',
+        '2026-12-05T12:00:00Z',
       ),
       {
         event: 'commented',
@@ -200,7 +204,7 @@ describe('GitHubRepoHost: who released the issue', () => {
     ],
   };
 
-  it('takes the latest person who added the label, with their role', async () => {
+  it('takes the latest person who added the label, with their role and when they added it', async () => {
     const { host } = hostWith([
       events,
       permission(
@@ -218,6 +222,7 @@ describe('GitHubRepoHost: who released the issue', () => {
     )).toEqual({
       login: 'maintainer',
       permission: 'maintain',
+      labelledAt: new Date('2026-12-05T11:00:00Z'),
     });
   });
 
@@ -261,6 +266,7 @@ describe('GitHubRepoHost: who released the issue', () => {
     )).toEqual({
       login: 'dependabot[bot]',
       permission: 'none',
+      labelledAt: new Date('2026-12-05T10:00:00Z'),
     });
   });
 

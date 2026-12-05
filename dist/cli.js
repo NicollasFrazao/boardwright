@@ -7513,6 +7513,12 @@ function decideRun(markers, facts, limits) {
       runId: latest.runId
     };
   }
+  if (isAwaitingPerson(
+    latest,
+    facts.personSignal
+  )) {
+    return { kind: "awaiting-person" };
+  }
   if (latest.hasSucceeded && facts.isResultInPlace) {
     return {
       kind: "repair",
@@ -7534,6 +7540,12 @@ function isClaimWinner(markers, runId, attempt2) {
   const firstClaim = markers.find((marker) => marker.event === "started" && marker.attempt === attempt2);
   return firstClaim?.runId === runId;
 }
+function isAwaitingPerson(run3, signal) {
+  if (signal === void 0 || run3.needsPersonSince === void 0) {
+    return false;
+  }
+  return signal.triggeredAt === void 0 || signal.triggeredAt.getTime() <= run3.needsPersonSince.getTime();
+}
 function isInFlight(run3, now, staleAfterMs) {
   return !run3.hasOutcome && now.getTime() - run3.startedAt.getTime() < staleAfterMs;
 }
@@ -7554,7 +7566,8 @@ function latestRun(markers) {
     attempt: latest.attempt,
     startedAt: latest.recordedAt,
     hasOutcome: outcomes.length > 0,
-    hasSucceeded: outcomes.some((marker) => marker.event === "succeeded")
+    hasSucceeded: outcomes.some((marker) => marker.event === "succeeded"),
+    needsPersonSince: outcomes.find((marker) => marker.event === "blocked" || marker.event === "denied")?.recordedAt
   };
 }
 
@@ -29310,6 +29323,7 @@ function handlerFor(dependencies, stage2) {
         claimStatus: stage2.claim.status,
         repairStatus: stage2.done.status,
         giveUpStatus: stage2.blocked.status,
+        holdsBlockedInPlace: stage2.blocked.status === stage2.when.status,
         precondition: () => Promise.resolve(void 0),
         isResultInPlace: async (issue2) => await openPullRequest(issue2) !== void 0,
         run: (issue2) => runImplementStage(
@@ -29330,6 +29344,7 @@ function handlerFor(dependencies, stage2) {
         claimStatus: void 0,
         repairStatus: void 0,
         giveUpStatus: void 0,
+        holdsBlockedInPlace: false,
         precondition: async (issue2) => await openPullRequest(issue2) === void 0 ? NO_PULL_REQUEST : void 0,
         isResultInPlace: async (issue2) => {
           const pullRequest = await openPullRequest(issue2);
@@ -29354,6 +29369,7 @@ function handlerFor(dependencies, stage2) {
         claimStatus: void 0,
         repairStatus: stage2.done.status,
         giveUpStatus: stage2.blocked.status,
+        holdsBlockedInPlace: stage2.blocked.status === stage2.when.status,
         precondition: () => Promise.resolve(void 0),
         isResultInPlace: (issue2) => hasPlan(
           dependencies.repoHost,
@@ -29389,6 +29405,7 @@ function handlerFor(dependencies, stage2) {
         claimStatus: void 0,
         repairStatus: void 0,
         giveUpStatus: void 0,
+        holdsBlockedInPlace: false,
         precondition: async (issue2) => {
           const pullRequest = await openPullRequest(issue2);
           if (pullRequest === void 0) {
@@ -29427,6 +29444,7 @@ function verifyHandler(dependencies, stage2, timeoutMs) {
     claimStatus: void 0,
     repairStatus: void 0,
     giveUpStatus: void 0,
+    holdsBlockedInPlace: false,
     precondition: async (issue2) => {
       const facts = await factsOf(issue2);
       if (facts === void 0) {
@@ -29451,6 +29469,7 @@ function mergeHandler(dependencies, stage2, limits) {
     claimStatus: void 0,
     repairStatus: void 0,
     giveUpStatus: void 0,
+    holdsBlockedInPlace: false,
     precondition: async (issue2) => {
       const judgement = await judge(
         dependencies,
@@ -29655,7 +29674,11 @@ async function planItem(dependencies, stage2, item) {
     markers,
     {
       now: dependencies.clock.now(),
-      isResultInPlace: await stage2.handler.isResultInPlace(issue2)
+      isResultInPlace: await stage2.handler.isResultInPlace(issue2),
+      ...stage2.handler.holdsBlockedInPlace ? { personSignal: { triggeredAt: (await repoHost.findLabelActor(
+        issue2.ref,
+        config2.trigger.label
+      ))?.labelledAt } } : {}
     },
     stageLimits(
       config2,
@@ -29715,6 +29738,11 @@ function actionFor(decision, handler2) {
     case "given-up":
       return skip(
         "gave-up",
+        void 0
+      ).action;
+    case "awaiting-person":
+      return skip(
+        "awaiting-person",
         void 0
       ).action;
   }
@@ -30100,6 +30128,7 @@ var PERMISSION_RANK = {
 async function diagnose(dependencies) {
   const checks = [];
   checks.push(...await checkBoard(dependencies));
+  checks.push(...checkBlockedInPlace(dependencies.config.stages));
   for (const repository of dependencies.config.repositories) {
     checks.push(...await checkRepository(
       dependencies,
@@ -30320,6 +30349,18 @@ async function checkContext(dependencies, repository, stage2) {
     }
   }
   return checks;
+}
+function checkBlockedInPlace(stages) {
+  return stages.flatMap((stage2) => {
+    if (stage2.id !== "refine" && stage2.id !== "implement" || stage2.blocked.status !== stage2.when.status) {
+      return [];
+    }
+    return [check2(
+      `stage ${stage2.id}`,
+      "warn",
+      `blocked.status is "${stage2.blocked.status}", the Status the stage starts from: a blocked or denied run waits there until a person adds the trigger label again.`
+    )];
+  });
 }
 function requiredStatuses(stages) {
   const statuses = stages.flatMap((stage2) => statusesOf(stage2));
@@ -36131,11 +36172,12 @@ var GitHubRepoHost = class {
         per_page: 100
       }
     );
-    const login = events.findLast((event) => isLabeledWith(
+    const labelled = events.findLast((event) => isLabeledWith(
       event,
       label
-    ))?.actor.login;
-    if (login === void 0) {
+    ));
+    const login = labelled?.actor.login;
+    if (labelled === void 0 || login === void 0) {
       return void 0;
     }
     return {
@@ -36143,7 +36185,8 @@ var GitHubRepoHost = class {
       permission: await this.permissionOf(
         repository,
         login
-      )
+      ),
+      labelledAt: new Date(labelled.created_at)
     };
   }
   /** Every comment of the issue, oldest first. */

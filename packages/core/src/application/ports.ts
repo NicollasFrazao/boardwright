@@ -74,6 +74,9 @@ export interface Issue {
 export interface LabelActor {
   readonly login: string;
   readonly permission: RepositoryPermission;
+
+  /** When the label was last added, so a stage can tell a person's go-ahead from an older one. */
+  readonly labelledAt: Date;
 }
 
 /** A pull request the pipeline opened or found. */
