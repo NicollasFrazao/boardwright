@@ -83,6 +83,15 @@ export {
   type TickReport,
 } from './application/tick.ts';
 export {
+  pipelineStatus,
+  type PipelineStatus,
+  type PipelineStatusDependencies,
+  type PipelineStatusOptions,
+  type RunRecord,
+  type RunTotals,
+  type StatusItem,
+} from './application/pipeline-status.ts';
+export {
   diagnose,
   type CheckStatus,
   type DoctorCheck,

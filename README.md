@@ -59,7 +59,15 @@ boardwright doctor                     # checks the config against the board; ch
 boardwright once --dry-run             # prints what one tick would do; changes nothing
 boardwright once                       # runs the due stages: needs ANTHROPIC_API_KEY (or another documented method)
 boardwright run                        # keeps ticking until Ctrl+C
+boardwright serve                      # a read-only monitoring screen on http://127.0.0.1:4317/
 ```
+
+`boardwright serve` shows, in the browser, what the pipeline is doing and has done: a one-line summary,
+the key figures (in flight, done and runs in the last 7 days, success rate, last run), the board's
+columns with each released issue, its last run and its pull request, and the recent activity. It reads
+the same board and run markers as the stages, refreshes every minute, reads GitHub at most once a
+minute however many pages are open, and never writes. It listens on `127.0.0.1` only; `--port <number>`
+picks another port.
 
 Instead of exporting the variables before every run, put them in a file and pass
 `--env-file <path>` to any command, such as `boardwright doctor --env-file .env`. Node's own `.env`
@@ -273,6 +281,10 @@ An agent can do no more than its stage allows:
 - **How long it can run:** turn, time and attempt limits per stage.
 - **What it can merge:** nothing, unless the merge stage is configured; then only what the deterministic
   policy allows, through the ruleset.
+
+The monitoring screen (`serve`) only reads: it listens on `127.0.0.1`, answers only `GET` for its own
+address (so a web page that rebinds its domain to your machine cannot read it), and never puts a token
+in a response.
 
 The issue text is untrusted input to a model: these controls limit what it can cause. The threat model
 is in [`.context/docs/security.md`](.context/docs/security.md).
