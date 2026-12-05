@@ -33,6 +33,7 @@ const PASSING: MergeFacts = {
   mergeability: 'mergeable',
   unresolvedThreads: 0,
   agentVerdict: 'approve',
+  verifyResult: undefined,
   changedLines: 120,
   changedPaths: ['src/feature.ts'],
   isAutoMergeEnabled: false,

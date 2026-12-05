@@ -141,6 +141,7 @@ function environment(
     connectAgents: () => ({
       workspaces: world.workspaces,
       agent: world.agent,
+      shell: world.shell,
     }),
     connect: (
       _config,
@@ -202,6 +203,50 @@ describe('boardwright doctor', () => {
     )).toBe(EXIT.ok);
 
     expect(off.out.join('\n')).not.toContain('agent sandbox');
+  });
+
+  it('fails when the verify stage\'s sandbox lacks a tool, and checks nothing without a verify stage', async () => {
+    const world = scenario();
+    const env = environment(world);
+
+    env.files.set(
+      'pipeline.config.yml',
+      `${CONFIG}  - id: verify\n    run: make e2e\n`,
+    );
+
+    world.shell.missing = ['ripgrep (rg) not found'];
+
+    expect(await runProgram(
+      ['doctor'],
+      env,
+    )).toBe(EXIT.failed);
+
+    expect(env.out.join('\n')).toContain('FAIL  verify sandbox: The verify stage cannot run its commands: ripgrep (rg) not found.');
+
+    world.shell.missing = [];
+
+    const ready = environment(world);
+
+    ready.files.set(
+      'pipeline.config.yml',
+      `${CONFIG}  - id: verify\n    run: make e2e\n`,
+    );
+
+    expect(await runProgram(
+      ['doctor'],
+      ready,
+    )).toBe(EXIT.ok);
+
+    expect(ready.out.join('\n')).toContain('ok    verify sandbox: The sandbox runtime and its tools are available.');
+
+    const without = environment(world);
+
+    await runProgram(
+      ['doctor'],
+      without,
+    );
+
+    expect(without.out.join('\n')).not.toContain('verify sandbox');
   });
 
   it('checks the GitHub App\'s installation when one is configured', async () => {

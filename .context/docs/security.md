@@ -125,6 +125,30 @@ is wrong the day it is written.
 - The page is self-contained, under a `default-src 'none'` content security policy, and sets every
   value from GitHub as text, never as HTML.
 
+## The verify stage
+
+The verify stage (`packages/shell`, [ADR 0006](adr/0006-verify-stage-runs-commands-in-a-sandbox.md)) is
+the one place the pipeline runs a pull request's code outside an agent session: the config's `start` and
+`run` start the application and run its checks from the checked-out head. What an agent could not do
+before it, it still cannot do:
+
+- **What runs.** Only the config's commands, which the board owner writes. The head's own scripts run as
+  those commands call them (a `Makefile`, `composer.json` scripts), as they would in CI; the stage applies
+  only to a head the pipeline's review approved.
+- **Files.** The script runs in Anthropic's sandbox runtime, with the same `CREDENTIAL_PATHS` hidden as the
+  agent's shell (`~/.config/gh`, `~/.config/boardwright`, `~/.ssh`…). It writes only in the checkout and a
+  scratch directory, removed after the run.
+- **Network.** Only `provider.sandbox.allowedDomains` and the local machine, so the started application
+  and the check reach each other and nothing else. With `allowUnixSockets`, the Docker and other dangerous
+  sockets stay hidden, as for the agent, so `start` cannot use Docker.
+- **Environment.** A short list (`PATH`, `HOME`, the locale) plus `passEnvironment`. A credential variable
+  (`CREDENTIAL_ENV_VARS`) or any `BOARDWRIGHT_*` variable is never passed, even when listed.
+- **Output.** The end of the output (up to 12,000 characters) is posted on the pull request. With no
+  credential in reach of the script, it carries none of the runner's; whatever `passEnvironment` hands
+  the script, it can print.
+- **Result.** Recorded with a `boardwright:verify` marker that counts only from the pipeline's
+  identities, so a comment cannot fake a pass.
+
 ## Releases
 
 The npm package is published only by `release.yml`, through npm trusted publishing: npm accepts the

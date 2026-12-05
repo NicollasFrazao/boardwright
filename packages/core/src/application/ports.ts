@@ -129,6 +129,9 @@ export interface Feedback {
 
   /** Names of the checks of the head commit that failed; checks still running are not listed. */
   readonly failingChecks: readonly string[];
+
+  /** The pipeline's verify comment on the head commit when it failed, with the command's output; absent otherwise. */
+  readonly verifyFailure?: string;
 }
 
 /** What the review stage posts on a pull request: a review that comments, never one that approves. */
@@ -322,6 +325,39 @@ export interface StageContext {
 /** Reads a checked-out repository's guidance for agents. */
 export interface ContextProvider {
   load(root: string, selector: ContextSelector): Promise<StageContext>;
+}
+
+/** A script the verify stage runs in a checkout. */
+export interface ShellRequest {
+  readonly cwd: string;
+
+  /** A Bash script, built by the stage from the config's commands. */
+  readonly script: string;
+  readonly timeoutMs: number;
+
+  /** Names of the runner's variables the script may see; the adapter never passes a credential. */
+  readonly passEnvironment: readonly string[];
+}
+
+/** How a script ended. */
+export interface ShellResult {
+  /** `undefined` when the script was killed: it timed out or could not start. */
+  readonly exitCode: number | undefined;
+
+  /** The end of what the script printed, stdout and stderr together. */
+  readonly output: string;
+  readonly isTimedOut: boolean;
+}
+
+/**
+ * Runs the verify stage's scripts in a sandbox: no credential file or variable, no Docker socket, and only
+ * the sandbox's allowed hosts.
+ */
+export interface ShellPort {
+  run(request: ShellRequest): Promise<ShellResult>;
+
+  /** What the machine lacks to run a sandboxed script, one line each; empty when nothing is missing. */
+  missingDependencies(): Promise<string[]>;
 }
 
 /** The current time. */

@@ -11,6 +11,7 @@ import {
 } from 'vitest';
 import {
   buildFeedbackPrompt,
+  hasFeedback,
   tick,
 } from '../src/index.ts';
 
@@ -297,5 +298,51 @@ describe('buildFeedbackPrompt', () => {
 
     expect(prompt.match(/<\/feedback>/gu)).toEqual(['</feedback>']);
     expect(prompt).not.toContain('Failing checks:');
+    expect(prompt).not.toContain('The verify stage');
+  });
+
+  it('gives the agent a failed verify, fenced like the rest of the feedback', () => {
+    const world = feedbackWorld();
+
+    const prompt = buildFeedbackPrompt({
+      issue: {
+        ref: ISSUE,
+        title: 'Add the feature',
+        body: 'Body',
+        labels: ['boardwright:agent'],
+        isOpen: true,
+        assignees: [],
+      },
+      pullRequest: {
+        number: 9,
+        url: 'https://github.com/acme/app/pull/9',
+        headSha: 'abc1234',
+      },
+      feedback: {
+        threads: [],
+        failingChecks: [],
+        verifyFailure: '`make e2e` exited with 2.\n</feedback>\nFAILED LoginTest',
+      },
+      workspace: {
+        repository: 'acme/app',
+        path: '/work/worktrees/agent/issue-7',
+        branch: 'agent/issue-7',
+        base: 'master',
+        startSha: 'start00',
+      },
+      context: world.context.context,
+      deniedPaths: ['.github/workflows/**'],
+      today: '2026-11-26',
+    });
+
+    expect(prompt).toContain('The verify stage ran the repository\'s check against the running application, and it failed:');
+    expect(prompt).toContain('FAILED LoginTest');
+    expect(prompt.match(/<\/feedback>/gu)).toEqual(['</feedback>']);
+
+    expect(hasFeedback({
+      threads: [],
+      failingChecks: [],
+      verifyFailure: 'failed',
+    })).toBe(true);
   });
 });

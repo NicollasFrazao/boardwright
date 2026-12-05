@@ -1,8 +1,5 @@
 export {
   ClaudeAgentProvider,
-  CREDENTIAL_ENV_VARS,
-  CREDENTIAL_PATHS,
-  DANGEROUS_SOCKET_PATHS,
   DENIED_TOOLS,
   guardTools,
   PLAN_REPORT_SCHEMA,

@@ -1,6 +1,6 @@
 import type {
   AgentProvider,
-  StageConfig,
+  AgentStageConfig,
   AgentRequest,
   AgentResult,
   BoardDescription,
@@ -24,6 +24,9 @@ import type {
   RepoHostPort,
   ReviewDraft,
   RunIdSource,
+  ShellPort,
+  ShellRequest,
+  ShellResult,
   StageContext,
   TickDependencies,
   Workspace,
@@ -484,6 +487,9 @@ export class FakeWorkspaces implements WorkspacePort {
   /** Whether the branch has commits; a test clears it to play an agent that forgot to commit. */
   committed = true;
 
+  /** The commit every worktree starts at; a test sets it to a pull request's head. */
+  startSha = 'start00';
+
   readonly prepared: Workspace[] = [];
 
   readonly pushed: Workspace[] = [];
@@ -500,7 +506,7 @@ export class FakeWorkspaces implements WorkspacePort {
     const workspace = {
       ...request,
       path: `/work/worktrees/${request.branch}`,
-      startSha: 'start00',
+      startSha: this.startSha,
     };
 
     this.prepared.push(workspace);
@@ -525,6 +531,32 @@ export class FakeWorkspaces implements WorkspacePort {
     this.disposed.push(workspace);
 
     return Promise.resolve();
+  }
+}
+
+/** A shell that records each script and answers with the result the test set. */
+export class FakeShell implements ShellPort {
+  result: ShellResult = {
+    exitCode: 0,
+    output: 'All checks passed.',
+    isTimedOut: false,
+  };
+
+  /** What `missingDependencies` answers; a test fills it to play a machine without bubblewrap. */
+  missing: string[] = [];
+
+  readonly requests: ShellRequest[] = [];
+
+  /** Records the request and answers with a copy of `result`. */
+  run(request: ShellRequest): Promise<ShellResult> {
+    this.requests.push(request);
+
+    return Promise.resolve({ ...this.result });
+  }
+
+  /** The lines the test set in `missing`. */
+  missingDependencies(): Promise<string[]> {
+    return Promise.resolve([...this.missing]);
   }
 }
 
@@ -656,12 +688,13 @@ export const ISSUE: IssueRef = {
  *
  * @throws {@link Error} when the config has no stage, which fails the test.
  */
-export function firstStage(config: PipelineConfig): StageConfig {
+export function firstStage(config: PipelineConfig): AgentStageConfig {
   const [stage] = config.stages;
 
   if (
     stage === undefined
     || stage.id === 'merge'
+    || stage.id === 'verify'
   ) {
     throw new Error('The config has no agent stage first');
   }
@@ -693,6 +726,7 @@ export interface Scenario {
   readonly clock: FakeClock;
   readonly logger: MemoryLogger;
   readonly merger: FakeMerger;
+  readonly shell: FakeShell;
 }
 
 /** A scenario with one triggered issue in Ready; the config can be overridden. */
@@ -713,6 +747,7 @@ export function scenario(config: PipelineConfig = baseConfig()): Scenario {
   const context = new FakeContext();
   const logger = new MemoryLogger();
   const merger = new FakeMerger();
+  const shell = new FakeShell();
 
   repoHost.issues.set(
     keyOf(ISSUE),
@@ -751,6 +786,7 @@ export function scenario(config: PipelineConfig = baseConfig()): Scenario {
       runIds: new SequentialRunIds(),
       logger,
       merger,
+      shell,
     },
     board,
     repoHost,
@@ -760,5 +796,6 @@ export function scenario(config: PipelineConfig = baseConfig()): Scenario {
     clock,
     logger,
     merger,
+    shell,
   };
 }

@@ -43,6 +43,14 @@ issue labelled `boardwright:agent` (by someone with triage)
 - **Action:** `issues`, `pull_request`, `pull_request_review`, `check_suite` and `schedule` each run one
   `tick()` scoped to the item the event names, or the whole board on `schedule`.
 
+## The verify stage
+
+When the pipeline's review approves the head of an issue's pull request, the verify stage checks that
+head out, runs the config's script in the sandboxed shell and posts the result for that head on the pull
+request (`<!-- boardwright:verify v=1 result=… head=… -->`). A failure is feedback: address-feedback gives
+its output to the agent, whose push is a new head that is reviewed and verified again. With
+`merge.require.verify`, the merge stage waits for the result and blocks on a failure.
+
 ## Failure handling
 
 - A run that dies leaves its `started` marker; once its timeout plus a 5-minute grace has passed, the

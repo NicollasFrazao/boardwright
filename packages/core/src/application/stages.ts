@@ -7,9 +7,9 @@ import {
 import {
   implementBranch,
   runImplementStage,
-  type ImplementStageDependencies,
   type StageOutcome,
 } from './implement-stage.ts';
+import type { MergeFacts } from '../domain/merge-policy.ts';
 import type {
   Issue,
   Logger,
@@ -32,11 +32,16 @@ import {
   type MergeStageDependencies,
 } from './merge-stage.ts';
 import { runReviewStage } from './review-stage.ts';
+import {
+  runVerifyStage,
+  type VerifyStageConfig,
+  type VerifyStageDependencies,
+} from './verify-stage.ts';
 
 const NO_PULL_REQUEST = 'no-pull-request';
 
 /** Why a stage does not apply to an item right now. */
-export type StagePrecondition = 'no-pull-request' | 'no-feedback' | 'merge-waiting' | 'merge-not-opted-in';
+export type StagePrecondition = 'no-pull-request' | 'no-feedback' | 'merge-waiting' | 'merge-not-opted-in' | 'verify-waiting';
 
 /**
  * What the loop needs to know about one stage: when it applies, when its work is already in place, how
@@ -61,7 +66,7 @@ export interface StageHandler {
 
 /** The handler of a configured stage. */
 export function handlerFor(
-  dependencies: ImplementStageDependencies & MergeStageDependencies & {
+  dependencies: VerifyStageDependencies & MergeStageDependencies & {
     readonly config: PipelineConfig;
     readonly logger: Logger;
   },
@@ -153,6 +158,12 @@ export function handlerFor(
           event,
         ),
       };
+    case 'verify':
+      return verifyHandler(
+        dependencies,
+        stage,
+        limits.timeoutMs,
+      );
     case 'merge':
       return mergeHandler(
         dependencies,
@@ -188,6 +199,53 @@ export function handlerFor(
         statusAfter: () => undefined,
       };
   }
+}
+
+/**
+ * The verify stage applies to a pull request whose head the pipeline's review approved, and its result
+ * stands while the head has a verify comment.
+ */
+function verifyHandler(
+  dependencies: VerifyStageDependencies,
+  stage: VerifyStageConfig,
+  timeoutMs: number,
+): StageHandler {
+  const factsOf = async (issue: Issue): Promise<MergeFacts | undefined> => {
+    const pullRequest = await dependencies.repoHost.findOpenPullRequest(
+      issue.ref.repository,
+      implementBranch(issue.ref.number),
+    );
+
+    return pullRequest === undefined ? undefined : await dependencies.repoHost.getMergeFacts(
+      issue.ref.repository,
+      pullRequest.number,
+    );
+  };
+
+  return {
+    claimStatus: undefined,
+    repairStatus: undefined,
+    giveUpStatus: undefined,
+    precondition: async (issue) => {
+      const facts = await factsOf(issue);
+
+      if (facts === undefined) {
+        return NO_PULL_REQUEST;
+      }
+
+      return facts.agentVerdict === 'approve' ? undefined : 'verify-waiting';
+    },
+    isResultInPlace: async (issue) => (await factsOf(issue))?.verifyResult !== undefined,
+    run: (issue) => runVerifyStage(
+      dependencies,
+      {
+        issue,
+        stage,
+        timeoutMs,
+      },
+    ),
+    statusAfter: () => undefined,
+  };
 }
 
 function mergeHandler(

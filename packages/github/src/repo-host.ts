@@ -13,7 +13,11 @@ import type {
   RepositoryPermission,
   ReviewDraft,
 } from '@boardwright/core';
-import { parseReviewMarker } from '@boardwright/core';
+import {
+  parseReviewMarker,
+  parseVerifyMarker,
+  type VerifyMarker,
+} from '@boardwright/core';
 import {
   isNotFound,
   isUnprocessable,
@@ -24,6 +28,8 @@ import {
 const FEEDBACK_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      headRefOid
+      comments(last: 50) { nodes { body author { login } } }
       reviewThreads(first: 100) {
         nodes { id isResolved path line comments(last: 1) { nodes { body } } }
       }
@@ -73,9 +79,17 @@ interface CheckRollup {
   readonly contexts: { readonly nodes: readonly CheckContext[] };
 }
 
+/** A comment of a pull request's conversation, as the queries read it. */
+interface ConversationComment {
+  readonly body: string;
+  readonly author: { readonly login: string } | null;
+}
+
 interface FeedbackQuery {
   readonly repository: {
     readonly pullRequest: {
+      readonly headRefOid: string;
+      readonly comments: { readonly nodes: readonly ConversationComment[] };
       readonly reviewThreads: {
         readonly nodes: readonly {
           readonly id: string;
@@ -103,6 +117,7 @@ const MERGE_FACTS_QUERY = `query($owner: String!, $name: String!, $number: Int!)
       files(first: 100) { nodes { path } }
       reviewThreads(first: 100) { nodes { isResolved } }
       reviews(last: 50) { nodes { body author { login } commit { oid } } }
+      comments(last: 50) { nodes { body author { login } } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     }
   }
@@ -136,6 +151,7 @@ interface MergeFactsQuery {
           readonly commit: { readonly oid: string } | null;
         }[];
       };
+      readonly comments: { readonly nodes: readonly ConversationComment[] };
       readonly commits: { readonly nodes: readonly { readonly commit: RollupCommit }[] };
     };
   };
@@ -313,6 +329,31 @@ export class GitHubRepoHost implements RepoHostPort {
     }
 
     return kept;
+  }
+
+  /** The pipeline's latest verify comment for the head commit, with its marker; `undefined` without one. */
+  private async verifyOf(
+    comments: readonly ConversationComment[],
+    headSha: string,
+  ): Promise<{
+    readonly marker: VerifyMarker;
+    readonly body: string;
+  } | undefined> {
+    const ours = await this.byPipeline(
+      comments,
+      (comment) => comment.author?.login,
+    );
+
+    return ours
+      .map((comment) => ({
+        marker: parseVerifyMarker(comment.body),
+        body: comment.body,
+      }))
+      .filter((entry): entry is {
+        readonly marker: VerifyMarker;
+        readonly body: string;
+      } => entry.marker?.headSha === headSha)
+      .at(-1);
   }
 
   /** The issue's title, body, label names and whether it is open. */
@@ -549,7 +590,13 @@ export class GitHubRepoHost implements RepoHostPort {
     const pullRequest = data.repository?.pullRequest;
     const contexts = pullRequest?.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
 
+    const verify = pullRequest === undefined || pullRequest === null ? undefined : await this.verifyOf(
+      pullRequest.comments.nodes,
+      pullRequest.headRefOid,
+    );
+
     return {
+      ...verify?.marker.result === 'failed' ? { verifyFailure: verify.body } : {},
       threads: (pullRequest?.reviewThreads.nodes ?? [])
         .filter((thread) => !thread.isResolved)
         .map((thread) => ({
@@ -622,6 +669,10 @@ export class GitHubRepoHost implements RepoHostPort {
       mergeability: mergeabilityOf(pullRequest.mergeable),
       unresolvedThreads: pullRequest.reviewThreads.nodes.filter((thread) => !thread.isResolved).length,
       agentVerdict: verdicts.at(-1)?.verdict,
+      verifyResult: (await this.verifyOf(
+        pullRequest.comments.nodes,
+        headSha,
+      ))?.marker.result,
       changedLines: pullRequest.additions + pullRequest.deletions,
       changedPaths: pullRequest.files.nodes.map((file) => file.path),
       isAutoMergeEnabled: pullRequest.autoMergeRequest !== null,

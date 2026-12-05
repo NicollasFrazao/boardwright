@@ -19,7 +19,9 @@ import { buildFeedbackPrompt } from './prompt.ts';
 
 /** Whether a pull request has anything to address. */
 export function hasFeedback(feedback: Feedback): boolean {
-  return feedback.threads.length > 0 || feedback.failingChecks.length > 0;
+  return feedback.threads.length > 0
+    || feedback.failingChecks.length > 0
+    || feedback.verifyFailure !== undefined;
 }
 
 /**
