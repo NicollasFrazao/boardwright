@@ -162,6 +162,9 @@ const mergeStage = z.object({
   ]).default('squash'),
   require: z.object({
     agentApproval: z.boolean().default(true),
+
+    /** Merges only a head the verify stage passed; off by default, since the stage is opt-in. */
+    verify: z.boolean().default(false),
     maxChangedLines: z.int().positive().default(DEFAULT_MAX_CHANGED_LINES),
     deniedPaths: z.array(z.string().min(1)).default([...DEFAULT_MERGE_DENIED_PATHS]),
     optInLabel: z.string().min(1).nullable().default('boardwright:merge'),
@@ -172,6 +175,49 @@ const mergeStage = z.object({
   timeoutMinutes: z.int().positive().optional(),
 }).strict();
 
+/** How long the verify stage waits for the started application to accept connections. */
+const DEFAULT_READY_TIMEOUT_SECONDS = 120;
+
+const HIGHEST_PORT = 65_535;
+
+/** A shell command of the verify stage, from the config only: a pull request never chooses what runs. */
+const command = z.string().trim().min(1);
+
+/** A variable name the verify stage may pass from the runner's environment to its commands. */
+const variableName = z.string().regex(
+  /^[A-Z_][A-Z0-9_]*$/u,
+  'expected an environment variable name',
+);
+
+const verifyStage = z.object({
+  id: z.literal('verify'),
+  when: z.object({ status: statusName }).prefault({ status: 'In review' }),
+
+  /** Starts the application in the background, for as long as `run` runs; leave it out when `run` needs no server. */
+  start: command.optional(),
+
+  /** A local port `run` waits for until the started application accepts connections on it. */
+  waitForPort: z.int().min(1).max(HIGHEST_PORT).optional(),
+  readyTimeoutSeconds: z.int().positive().default(DEFAULT_READY_TIMEOUT_SECONDS),
+
+  /** The check itself: its exit code is the result. */
+  run: command,
+
+  /** Runs after `run`, whatever happened, before the started application is stopped. */
+  stop: command.optional(),
+
+  /** Variables of the runner's environment the commands see; credentials are never passed, even when listed. */
+  passEnvironment: z.array(variableName).default([]),
+  maxAttempts: z.int().positive().optional(),
+  timeoutMinutes: z.int().positive().optional(),
+}).strict().refine(
+  (stage) => stage.waitForPort === undefined || stage.start !== undefined,
+  {
+    error: 'waitForPort needs a start command',
+    path: ['waitForPort'],
+  },
+);
+
 const stage = z.discriminatedUnion(
   'id',
   [
@@ -179,6 +225,7 @@ const stage = z.discriminatedUnion(
     reviewStage,
     addressFeedbackStage,
     refineStage,
+    verifyStage,
     mergeStage,
   ],
 );
@@ -269,6 +316,9 @@ export type PipelineConfig = z.output<typeof pipelineConfigSchema>;
 /** One stage of a validated configuration. */
 export type StageConfig = PipelineConfig['stages'][number];
 
+/** A stage that runs an agent, with the playbook it loads: every stage but verify, which runs commands. */
+export type AgentStageConfig = Exclude<StageConfig, { readonly id: 'verify' }>;
+
 /** The limits that apply to one stage: its own overrides over the global guard rails. */
 export interface StageLimits {
   readonly maxTurns: number;
@@ -322,7 +372,7 @@ export function stageLimits(
   const timeoutMinutes = stageConfig.timeoutMinutes ?? config.guardRails.timeoutMinutes;
 
   return {
-    maxTurns: stageConfig.maxTurns ?? config.guardRails.maxTurns,
+    maxTurns: (stageConfig.id === 'verify' ? undefined : stageConfig.maxTurns) ?? config.guardRails.maxTurns,
     timeoutMs: timeoutMinutes * MS_PER_MINUTE,
     maxAttempts: stageConfig.maxAttempts ?? config.guardRails.maxAttempts,
     staleAfterMs: (timeoutMinutes + STALE_GRACE_MINUTES) * MS_PER_MINUTE,

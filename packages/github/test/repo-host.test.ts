@@ -925,12 +925,26 @@ describe('GitHubRepoHost: feedback', () => {
     };
   }
 
-  it('returns the unresolved threads with their latest comment and the failing checks only', async () => {
+  it('returns the unresolved threads with their latest comment, the failing checks only and a failed verify of the head', async () => {
     const {
       host,
       replay,
     } = hostWith([
       feedbackRoute({
+        headRefOid: 'abc1234',
+        comments: {
+          nodes: [
+            {
+              body: '<!-- boardwright:verify v=1 result=failed head=abc1234 -->\n`make e2e` exited with 2.',
+              author: { login: 'pipeline-bot' },
+            },
+            {
+              // Someone else's marker is not the pipeline's result.
+              body: '<!-- boardwright:verify v=1 result=passed head=abc1234 -->',
+              author: { login: 'someone' },
+            },
+          ],
+        },
         reviewThreads: {
           nodes: [
             {
@@ -997,6 +1011,7 @@ describe('GitHubRepoHost: feedback', () => {
       'acme/app',
       9,
     )).toEqual({
+      verifyFailure: '<!-- boardwright:verify v=1 result=failed head=abc1234 -->\n`make e2e` exited with 2.',
       threads: [
         {
           id: 'PRRT_1',
@@ -1026,9 +1041,22 @@ describe('GitHubRepoHost: feedback', () => {
     });
   });
 
-  it('returns no feedback for a pull request without checks or that cannot be read', async () => {
+  it('returns no feedback for a pull request without checks, whose head passed verify, or that cannot be read', async () => {
     const { host } = hostWith([
       feedbackRoute({
+        headRefOid: 'abc1234',
+        comments: {
+          nodes: [
+            {
+              body: '<!-- boardwright:verify v=1 result=failed head=old0000 -->',
+              author: { login: 'pipeline-bot' },
+            },
+            {
+              body: '<!-- boardwright:verify v=1 result=passed head=abc1234 -->',
+              author: { login: 'pipeline-bot' },
+            },
+          ],
+        },
         reviewThreads: { nodes: [] },
         commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
       }),

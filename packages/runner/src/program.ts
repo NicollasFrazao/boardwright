@@ -15,6 +15,7 @@ import {
   type PipelineConfig,
   type RepoHostPort,
   type TickDependencies,
+  type ShellPort,
   type WorkspacePort,
 } from '@boardwright/core';
 import {
@@ -106,6 +107,9 @@ interface GitHubAdapters {
 interface AgentAdapters {
   readonly workspaces: WorkspacePort;
   readonly agent: AgentProvider;
+
+  /** The verify stage's sandboxed shell. */
+  readonly shell: ShellPort;
 }
 
 const TOKEN_VARIABLES = [
@@ -372,12 +376,14 @@ async function doctor(
     options.configPath,
   );
 
+  const token = tokenFrom(environment);
+
   const {
     board,
     repoHost,
   } = environment.connect(
     config,
-    tokenFrom(environment),
+    token,
   );
 
   const app = appCredentials(environment);
@@ -390,10 +396,17 @@ async function doctor(
     ...app === undefined ? {} : { app: environment.inspectApp(app) },
   });
 
-  const sandbox = await checkSandbox(
-    environment,
-    config,
-  );
+  const sandbox = [
+    ...await checkSandbox(
+      environment,
+      config,
+    ),
+    ...await checkVerifySandbox(
+      environment,
+      config,
+      token,
+    ),
+  ];
 
   const full: DoctorReport = {
     checks: [
@@ -450,6 +463,34 @@ async function checkSandbox(
       subject: 'agent sandbox',
       status: 'fail',
       detail: `${missing.join(' and ')} not found: agent sessions will refuse to start. Install bubblewrap and socat (sudo apt install bubblewrap socat), or set provider.sandbox.enabled: false.`,
+    },
+  ];
+}
+
+/** What the verify stage's sandbox lacks on this machine; nothing to check without a verify stage. */
+async function checkVerifySandbox(
+  environment: ProgramEnvironment,
+  config: PipelineConfig,
+  token: string,
+): Promise<DoctorCheck[]> {
+  if (!config.stages.some((stage) => stage.id === 'verify')) {
+    return [];
+  }
+
+  const missing = await environment.connectAgents(
+    config,
+    token,
+  ).shell.missingDependencies();
+
+  return [
+    missing.length === 0 ? {
+      subject: 'verify sandbox',
+      status: 'ok',
+      detail: 'The sandbox runtime and its tools are available.',
+    } : {
+      subject: 'verify sandbox',
+      status: 'fail',
+      detail: `The verify stage cannot run its commands: ${missing.join('; ')}.`,
     },
   ];
 }
@@ -734,6 +775,10 @@ function dryRunAdapters(): AgentAdapters {
       dispose: unavailable,
     },
     agent: { run: unavailable },
+    shell: {
+      run: unavailable,
+      missingDependencies: () => Promise.resolve([]),
+    },
   };
 }
 
