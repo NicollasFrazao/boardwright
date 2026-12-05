@@ -93,6 +93,16 @@ describe('monitorHandler', () => {
     expect(response.body).toContain('fetch("/api/status"');
     expect(response.body).not.toMatch(/<script[^>]+src=|<link[^>]+href=/u);
     expect(response.body).not.toContain('innerHTML');
+
+    for (const section of [
+      'Needs you',
+      'Running now',
+      'Queue',
+      'Recent activity',
+      'Filter by repository',
+    ]) {
+      expect(response.body).toContain(section);
+    }
   });
 
   it('serves the status as JSON and reads GitHub at most once per cache interval', async () => {

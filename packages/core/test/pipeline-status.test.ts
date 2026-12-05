@@ -5,6 +5,7 @@ import {
 } from 'vitest';
 import {
   formatMarker,
+  formatMergeMarker,
   pipelineStatus,
   type PipelineStatusDependencies,
   type RunMarker,
@@ -451,5 +452,112 @@ describe('pipelineStatus', () => {
     expect(status.statuses).toEqual([]);
     expect(status.counts.byStatus).toEqual({ '': 1 });
     expect(world.repoHost.issues.has(keyOf(ISSUE))).toBe(true);
+  });
+});
+
+describe('pipelineStatus: what is running and what needs a person', () => {
+  it('gives the run in flight with the end of its timeout, and no need for a person', async () => {
+    const world = board();
+
+    mark(
+      world,
+      ISSUE,
+      {
+        stage: 'implement',
+        attempt: 2,
+        event: 'started',
+      },
+      HOUR / 4,
+    );
+
+    const { items } = await pipelineStatus(dependenciesOf(world));
+    const item = items.find((entry) => entry.issue.number === ISSUE.number);
+    const startedAt = new Date(world.clock.now().getTime() - HOUR / 4);
+
+    expect(item?.inFlight).toEqual({
+      stage: 'implement',
+      attempt: 2,
+      startedAt,
+      timeoutAt: new Date(startedAt.getTime() + world.dependencies.config.guardRails.timeoutMinutes * 60_000),
+    });
+
+    expect(item?.needsPerson).toBeUndefined();
+  });
+
+  it('says a person is needed when the newest run ended blocked', async () => {
+    const world = board();
+
+    mark(
+      world,
+      ISSUE,
+      {
+        stage: 'implement',
+        attempt: 1,
+        event: 'blocked',
+      },
+      HOUR,
+    );
+
+    const { items } = await pipelineStatus(dependenciesOf(world));
+    const item = items.find((entry) => entry.issue.number === ISSUE.number);
+
+    expect(item?.needsPerson).toEqual({
+      reason: 'blocked',
+      codes: [],
+    });
+  });
+
+  it('says the merge is held only when the newest audit blocked the current head', async () => {
+    const world = scenario(baseConfig({
+      stages: [
+        { id: 'implement' },
+        { id: 'merge' },
+      ],
+    }));
+
+    const pull = {
+      repository: 'acme/app',
+      number: 12,
+    };
+
+    world.repoHost.openPullRequests.set(
+      'acme/app:agent/issue-7',
+      {
+        number: 12,
+        url: 'https://github.com/acme/app/pull/12',
+        headSha: 'abc1234',
+      },
+    );
+
+    world.repoHost.store(
+      pull,
+      formatMergeMarker({
+        headSha: 'abc1234',
+        decision: 'blocked',
+        key: 'denied-paths+too-large',
+      }),
+      new Date(world.clock.now().getTime() - HOUR),
+    );
+
+    const held = (await pipelineStatus(dependenciesOf(world))).items[0];
+
+    expect(held?.needsPerson).toEqual({
+      reason: 'merge-held',
+      codes: [
+        'denied-paths',
+        'too-large',
+      ],
+    });
+
+    world.repoHost.openPullRequests.set(
+      'acme/app:agent/issue-7',
+      {
+        number: 12,
+        url: 'https://github.com/acme/app/pull/12',
+        headSha: 'def5678',
+      },
+    );
+
+    expect((await pipelineStatus(dependenciesOf(world))).items[0]?.needsPerson).toBeUndefined();
   });
 });

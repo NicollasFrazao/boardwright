@@ -67,11 +67,19 @@ boardwright run                        # keeps ticking until Ctrl+C
 boardwright serve                      # a read-only monitoring screen on http://127.0.0.1:4317/
 ```
 
-`boardwright serve` shows, in the browser, what the pipeline is doing and has done: a one-line summary,
-the key figures (in flight, done and runs in the last 7 days, success rate, issues waiting for the
-trigger label), the board's columns with each released issue, its last run and its pull request (a
-closed issue only while the last 7 days count it, the older ones as a "+N older" line), and the recent
-activity, one row per run with its latest event. It reads
+`boardwright serve` shows, in the browser, what needs you, what is running and what comes next, instead
+of repeating the board's columns:
+- **Figures:** running, needs you, queue, done in the last 7 days, and the success rate.
+- **Repository filter:** chips that filter every section; the choice stays in the address.
+- **Needs you:** each open issue whose last run ended blocked, denied or gave up, and each pull request
+  the merge stage holds for its current head, with the reason and what to do.
+- **Running now:** each run in flight, with the time left before its timeout.
+- **Queue:** the released open issues, furthest along the board first, with their last run and pull
+  request.
+- **Done and activity:** what closed in the last 7 days (collapsed), and the latest 10 runs, with the
+  rest one click away.
+
+It works in light and dark, and on a phone. It reads
 the same board and run markers as the stages, refreshes every minute, reads GitHub at most once a
 minute however many pages are open, and never writes. It listens on `127.0.0.1` only; `--port <number>`
 picks another port.

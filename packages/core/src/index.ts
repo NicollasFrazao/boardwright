@@ -91,6 +91,8 @@ export {
 } from './application/tick.ts';
 export {
   pipelineStatus,
+  type InFlightRun,
+  type NeedsPerson,
   type PipelineStatus,
   type PipelineStatusDependencies,
   type PipelineStatusOptions,
