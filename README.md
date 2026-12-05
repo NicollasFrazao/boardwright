@@ -79,7 +79,8 @@ of repeating the board's columns:
 - **Done and activity:** what closed in the last 7 days (collapsed), and the latest 10 runs, with the
   rest one click away.
 
-It works in light and dark, and on a phone. It reads
+On a wide screen, recent activity is a column on the right that stays in view. It works in light and dark,
+and on a phone. It reads
 the same board and run markers as the stages, refreshes every minute, reads GitHub at most once a
 minute however many pages are open, and never writes. It listens on `127.0.0.1` only; `--port <number>`
 picks another port.
