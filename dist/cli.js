@@ -30444,6 +30444,8 @@ var READ_TOOLS = /* @__PURE__ */ new Map([
 var GLOB_SYNTAX = /[*?[{]/u;
 var FORBIDDEN_COMMAND = /\bgit\s+push\b|(?:^|[;&|(\s])gh\s/u;
 var MS_PER_MINUTE3 = 6e4;
+var FINAL_TEXT_TAIL_CHARACTERS = 2e3;
+var MAX_REPORTED_PATHS = 5;
 var UNATTENDED = [
   "You are running unattended inside boardwright, an agentic delivery pipeline. No one answers questions during this session.",
   'If you cannot go on without a decision from a person, stop and report status "blocked" with exactly what is missing.',
@@ -30512,10 +30514,12 @@ var ClaudeAgentProvider = class {
   query;
   environment;
   sandbox;
+  diagnostics;
   constructor(options = {}) {
     this.query = options.query ?? sdkQuery;
     this.environment = options.environment ?? process.env;
     this.sandbox = options.sandbox;
+    this.diagnostics = options.diagnostics;
   }
   /** Runs the session to its result, aborting it when the stage's time runs out. */
   async run(request2) {
@@ -30541,7 +30545,9 @@ var ClaudeAgentProvider = class {
       }
       return abort.signal.aborted ? timedOut(request2) : toAgentResult(
         result,
-        request2.task
+        request2.task,
+        (finalText) => this.diagnostics?.(`The agent's final text ended with:
+${finalText.slice(-FINAL_TEXT_TAIL_CHARACTERS)}`)
       );
     } catch (error62) {
       const message = error62 instanceof Error ? error62.message : String(error62);
@@ -30743,7 +30749,7 @@ function withoutTokens(environment) {
   }
   return copy;
 }
-function toAgentResult(result, task) {
+function toAgentResult(result, task, onUnreadable) {
   if (result === void 0) {
     return failed("The agent session ended without a result.");
   }
@@ -30751,14 +30757,25 @@ function toAgentResult(result, task) {
     return failed(`The agent session stopped: ${result.subtype}.`);
   }
   if (task === "review") {
-    return toReviewResult(result.structured_output);
+    return toReviewResult(
+      result,
+      onUnreadable
+    );
   }
   if (task === "plan") {
-    return toPlanResult(result.structured_output);
+    return toPlanResult(
+      result,
+      onUnreadable
+    );
   }
   const report = agentReport.safeParse(result.structured_output);
   if (!report.success) {
-    return failed("The agent finished without reporting its result in the expected form.");
+    return unreadableReport(
+      "result",
+      result,
+      report.error,
+      onUnreadable
+    );
   }
   const {
     status,
@@ -30788,10 +30805,15 @@ function reportSchemaFor(task) {
       return PLAN_REPORT_SCHEMA;
   }
 }
-function toPlanResult(output2) {
-  const report = planReport.safeParse(output2);
+function toPlanResult(result, onUnreadable) {
+  const report = planReport.safeParse(result.structured_output);
   if (!report.success) {
-    return failed("The agent finished without reporting its plan in the expected form.");
+    return unreadableReport(
+      "plan",
+      result,
+      report.error,
+      onUnreadable
+    );
   }
   return {
     status: report.data.status,
@@ -30802,10 +30824,15 @@ function toPlanResult(output2) {
     plan: report.data.status === "completed" ? report.data.plan : void 0
   };
 }
-function toReviewResult(output2) {
-  const report = reviewReport.safeParse(output2);
+function toReviewResult(result, onUnreadable) {
+  const report = reviewReport.safeParse(result.structured_output);
   if (!report.success) {
-    return failed("The agent finished without reporting its review in the expected form.");
+    return unreadableReport(
+      "review",
+      result,
+      report.error,
+      onUnreadable
+    );
   }
   return {
     status: report.data.status,
@@ -30818,6 +30845,23 @@ function toReviewResult(output2) {
       comments: report.data.comments
     } : void 0
   };
+}
+function unreadableReport(kind, result, error62, onUnreadable) {
+  onUnreadable(result.result);
+  const what = result.structured_output === void 0 || result.structured_output === null ? "it reported nothing" : `these fields did not match: ${mismatchedPaths(error62)}`;
+  const ending = [
+    `ended: ${result.terminal_reason ?? "unknown"}`,
+    `stop reason: ${result.stop_reason ?? "none"}`,
+    `turns: ${String(result.num_turns)}`
+  ].join(", ");
+  return failed(`The agent finished without reporting its ${kind} in the expected form: ${what} (${ending}).`);
+}
+function mismatchedPaths(error62) {
+  const paths = new Set(error62.issues.map((issue2) => issue2.path.length === 0 ? "(the whole report)" : issue2.path.map(String).join(".")));
+  return [...paths].slice(
+    0,
+    MAX_REPORTED_PATHS
+  ).join(", ");
 }
 function timedOut(request2) {
   return failed(`The agent session ran out of time after ${Math.round(request2.timeoutMs / MS_PER_MINUTE3)} minutes.`);
@@ -38202,7 +38246,11 @@ process.exitCode = await runProgram(
         token,
         author: config2.git.author
       }),
-      agent: new ClaudeAgentProvider({ sandbox: config2.provider.sandbox }),
+      agent: new ClaudeAgentProvider({
+        sandbox: config2.provider.sandbox,
+        diagnostics: (message) => process.stderr.write(`${message}
+`)
+      }),
       shell: new SandboxedShell({
         sandbox: config2.provider.sandbox,
         environment: process.env

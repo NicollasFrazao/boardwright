@@ -204,7 +204,10 @@ process.exitCode = await runProgram(
         token,
         author: config.git.author,
       }),
-      agent: new ClaudeAgentProvider({ sandbox: config.provider.sandbox }),
+      agent: new ClaudeAgentProvider({
+        sandbox: config.provider.sandbox,
+        diagnostics: (message) => process.stderr.write(`${message}\n`),
+      }),
       shell: new SandboxedShell({
         sandbox: config.provider.sandbox,
         environment: process.env,

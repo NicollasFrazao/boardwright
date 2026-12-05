@@ -14,6 +14,7 @@ import {
   type SandboxSettings,
   type SDKMessage,
   type SDKResultMessage,
+  type SDKResultSuccess,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   CREDENTIAL_ENV_VARS,
@@ -101,6 +102,12 @@ const GLOB_SYNTAX = /[*?[{]/u;
 const FORBIDDEN_COMMAND = /\bgit\s+push\b|(?:^|[;&|(\s])gh\s/u;
 
 const MS_PER_MINUTE = 60_000;
+
+/** How much of the agent's final text the diagnostics show when its report could not be read. */
+const FINAL_TEXT_TAIL_CHARACTERS = 2000;
+
+/** How many mismatched field paths an unreadable report's failure names. */
+const MAX_REPORTED_PATHS = 5;
 
 const UNATTENDED = [
   'You are running unattended inside boardwright, an agentic delivery pipeline. No one answers questions during this session.',
@@ -202,6 +209,12 @@ export interface ClaudeProviderOptions {
 
   /** The config's `provider.sandbox`; without it, shell commands run unsandboxed. */
   readonly sandbox?: AgentSandbox;
+
+  /**
+   * Receives what only the runner's owner should see, such as the end of the agent's final text when its
+   * report could not be read; never posted to GitHub.
+   */
+  readonly diagnostics?: (message: string) => void;
 }
 
 /** Whether the agent's shell commands run in the SDK's sandbox, the hosts they may reach, and Unix sockets. */
@@ -225,10 +238,13 @@ export class ClaudeAgentProvider implements AgentProvider {
 
   private readonly sandbox: AgentSandbox | undefined;
 
+  private readonly diagnostics: ((message: string) => void) | undefined;
+
   constructor(options: ClaudeProviderOptions = {}) {
     this.query = options.query ?? sdkQuery;
     this.environment = options.environment ?? process.env;
     this.sandbox = options.sandbox;
+    this.diagnostics = options.diagnostics;
   }
 
   /** Runs the session to its result, aborting it when the stage's time runs out. */
@@ -260,6 +276,7 @@ export class ClaudeAgentProvider implements AgentProvider {
       return abort.signal.aborted ? timedOut(request) : toAgentResult(
         result,
         request.task,
+        (finalText) => this.diagnostics?.(`The agent's final text ended with:\n${finalText.slice(-FINAL_TEXT_TAIL_CHARACTERS)}`),
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -558,6 +575,7 @@ export function withoutTokens(environment: Readonly<Environment>): Environment {
 function toAgentResult(
   result: SDKResultMessage | undefined,
   task: AgentRequest['task'],
+  onUnreadable: (finalText: string) => void,
 ): AgentResult {
   if (result === undefined) {
     return failed('The agent session ended without a result.');
@@ -568,17 +586,28 @@ function toAgentResult(
   }
 
   if (task === 'review') {
-    return toReviewResult(result.structured_output);
+    return toReviewResult(
+      result,
+      onUnreadable,
+    );
   }
 
   if (task === 'plan') {
-    return toPlanResult(result.structured_output);
+    return toPlanResult(
+      result,
+      onUnreadable,
+    );
   }
 
   const report = agentReport.safeParse(result.structured_output);
 
   if (!report.success) {
-    return failed('The agent finished without reporting its result in the expected form.');
+    return unreadableReport(
+      'result',
+      result,
+      report.error,
+      onUnreadable,
+    );
   }
 
   const {
@@ -612,11 +641,19 @@ function reportSchemaFor(task: AgentRequest['task']): Record<string, unknown> {
   }
 }
 
-function toPlanResult(output: unknown): AgentResult {
-  const report = planReport.safeParse(output);
+function toPlanResult(
+  result: SDKResultSuccess,
+  onUnreadable: (finalText: string) => void,
+): AgentResult {
+  const report = planReport.safeParse(result.structured_output);
 
   if (!report.success) {
-    return failed('The agent finished without reporting its plan in the expected form.');
+    return unreadableReport(
+      'plan',
+      result,
+      report.error,
+      onUnreadable,
+    );
   }
 
   return {
@@ -629,11 +666,19 @@ function toPlanResult(output: unknown): AgentResult {
   };
 }
 
-function toReviewResult(output: unknown): AgentResult {
-  const report = reviewReport.safeParse(output);
+function toReviewResult(
+  result: SDKResultSuccess,
+  onUnreadable: (finalText: string) => void,
+): AgentResult {
+  const report = reviewReport.safeParse(result.structured_output);
 
   if (!report.success) {
-    return failed('The agent finished without reporting its review in the expected form.');
+    return unreadableReport(
+      'review',
+      result,
+      report.error,
+      onUnreadable,
+    );
   }
 
   return {
@@ -649,6 +694,45 @@ function toReviewResult(output: unknown): AgentResult {
         }
       : undefined,
   };
+}
+
+/**
+ * The failure of a session whose structured report could not be read: whether it was missing or which
+ * fields did not match, and how the session ended.
+ *
+ * @remarks
+ * Only field paths and the SDK's end-of-session facts, never the values or the agent's text: the summary is
+ * posted on the issue. The agent's final text goes to `onUnreadable`, which stays on the runner.
+ */
+function unreadableReport(
+  kind: 'result' | 'plan' | 'review',
+  result: SDKResultSuccess,
+  error: z.ZodError,
+  onUnreadable: (finalText: string) => void,
+): AgentResult {
+  onUnreadable(result.result);
+
+  const what = result.structured_output === undefined || result.structured_output === null
+    ? 'it reported nothing'
+    : `these fields did not match: ${mismatchedPaths(error)}`;
+
+  const ending = [
+    `ended: ${result.terminal_reason ?? 'unknown'}`,
+    `stop reason: ${result.stop_reason ?? 'none'}`,
+    `turns: ${String(result.num_turns)}`,
+  ].join(', ');
+
+  return failed(`The agent finished without reporting its ${kind} in the expected form: ${what} (${ending}).`);
+}
+
+/** The distinct paths of the fields that failed validation, the root shown as `(the whole report)`. */
+function mismatchedPaths(error: z.ZodError): string {
+  const paths = new Set(error.issues.map((issue) => issue.path.length === 0 ? '(the whole report)' : issue.path.map(String).join('.')));
+
+  return [...paths].slice(
+    0,
+    MAX_REPORTED_PATHS,
+  ).join(', ');
 }
 
 function timedOut(request: AgentRequest): AgentResult {

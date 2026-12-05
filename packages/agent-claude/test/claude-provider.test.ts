@@ -800,3 +800,102 @@ describe('ClaudeAgentProvider: the sandbox', () => {
     expect(options.sandbox !== undefined).toBe(isSandboxed);
   });
 });
+
+describe('ClaudeAgentProvider: a report it cannot read', () => {
+  const ending = {
+    terminal_reason: 'completed',
+    stop_reason: 'end_turn',
+    num_turns: 12,
+    result: 'Here is the plan, in prose instead of the report.',
+  };
+
+  async function runReporting(
+    task: AgentRequest['task'],
+    fields: Record<string, unknown>,
+  ): Promise<{
+    readonly summary: string;
+    readonly diagnostics: string[];
+  }> {
+    const diagnostics: string[] = [];
+
+    const outcome = await new ClaudeAgentProvider({
+      query: replying([result(fields)]).query,
+      environment: {},
+      diagnostics: (message) => diagnostics.push(message),
+    }).run(request({ task }));
+
+    expect(outcome.status).toBe('failed');
+
+    return {
+      summary: outcome.summary,
+      diagnostics,
+    };
+  }
+
+  it('says the plan was missing and how the session ended, and gives the final text to the runner only', async () => {
+    const {
+      summary,
+      diagnostics,
+    } = await runReporting(
+      'plan',
+      ending,
+    );
+
+    expect(summary).toBe('The agent finished without reporting its plan in the expected form: it reported nothing (ended: completed, stop reason: end_turn, turns: 12).');
+    expect(summary).not.toContain('in prose');
+    expect(diagnostics).toEqual(['The agent\'s final text ended with:\nHere is the plan, in prose instead of the report.']);
+  });
+
+  it('names the fields of a review that did not match, never their values', async () => {
+    const { summary } = await runReporting(
+      'review',
+      {
+        ...ending,
+        structured_output: {
+          status: 'completed',
+          summary: 'Looks fine.',
+          verdict: 'secret-looking-value',
+          comments: [],
+        },
+      },
+    );
+
+    expect(summary).toContain('these fields did not match: verdict (ended: completed');
+    expect(summary).not.toContain('secret-looking-value');
+  });
+
+  it('names the whole report when it is not an object, and says when the session\'s end is unknown', async () => {
+    const { summary } = await runReporting(
+      'change',
+      {
+        structured_output: 'done',
+        stop_reason: null,
+        num_turns: 3,
+        result: '',
+      },
+    );
+
+    expect(summary).toBe('The agent finished without reporting its result in the expected form: these fields did not match: (the whole report) (ended: unknown, stop reason: none, turns: 3).');
+  });
+
+  it('sends nothing to the diagnostics when the report is read, even one that says the work is blocked', async () => {
+    const diagnostics: string[] = [];
+
+    const outcome = await new ClaudeAgentProvider({
+      query: replying([
+        result({
+          ...ending,
+          structured_output: {
+            status: 'blocked',
+            summary: 'The tests do not pass.',
+          },
+        }),
+      ]).query,
+      environment: {},
+      diagnostics: (message) => diagnostics.push(message),
+    }).run(request());
+
+    expect(outcome.summary).toBe('The tests do not pass.');
+    expect(diagnostics).toEqual([]);
+  });
+});
