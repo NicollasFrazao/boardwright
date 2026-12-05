@@ -59,7 +59,8 @@ develops others:
   [`code-review`](/.context/skills/code-review/SKILL.md), [`pr-review`](/.context/skills/pr-review/SKILL.md),
   [`security-audit`](/.context/skills/security-audit/SKILL.md),
   [`commit-message`](/.context/skills/commit-message/SKILL.md),
-  [`documentation`](/.context/skills/documentation/SKILL.md).
+  [`documentation`](/.context/skills/documentation/SKILL.md),
+  [`context-refresh`](/.context/skills/context-refresh/SKILL.md).
 
 ## Repository map
 
