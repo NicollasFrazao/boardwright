@@ -3,6 +3,9 @@
 One file per decision: context, the options weighed, the decision and its consequences. A decision is
 changed by a new record that supersedes the old one, never by editing it.
 
+New records copy [TEMPLATE.md](./TEMPLATE.md), take the next number, and add their row here in the
+same pull request.
+
 | ADR | Decision |
 | --- | --- |
 | [0001](./0001-github-as-the-state-store.md) | GitHub is the state store: Status plus a run marker, no database |
