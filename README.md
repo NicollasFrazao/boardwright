@@ -63,8 +63,10 @@ boardwright serve                      # a read-only monitoring screen on http:/
 ```
 
 `boardwright serve` shows, in the browser, what the pipeline is doing and has done: a one-line summary,
-the key figures (in flight, done and runs in the last 7 days, success rate, last run), the board's
-columns with each released issue, its last run and its pull request, and the recent activity. It reads
+the key figures (in flight, done and runs in the last 7 days, success rate, issues waiting for the
+trigger label), the board's columns with each released issue, its last run and its pull request (a
+closed issue only while the last 7 days count it, the older ones as a "+N older" line), and the recent
+activity, one row per run with its latest event. It reads
 the same board and run markers as the stages, refreshes every minute, reads GitHub at most once a
 minute however many pages are open, and never writes. It listens on `127.0.0.1` only; `--port <number>`
 picks another port.

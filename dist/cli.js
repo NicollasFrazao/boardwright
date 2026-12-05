@@ -29893,8 +29893,11 @@ async function pipelineStatus(dependencies, options = DEFAULT_OPTIONS) {
     summary
   }) => readItem(
     dependencies,
-    item,
-    summary
+    {
+      item,
+      summary,
+      windowStart
+    }
   )));
   const runs = read.flatMap((entry) => entry.runs).sort((left, right) => right.recordedAt.getTime() - left.recordedAt.getTime());
   return {
@@ -29902,13 +29905,13 @@ async function pipelineStatus(dependencies, options = DEFAULT_OPTIONS) {
     boardTitle: description.title,
     statuses: description.statusOptions ?? [],
     items: read.map((entry) => entry.item),
-    recentRuns: runs.slice(
+    recentRuns: latestEventPerRun(runs).slice(
       0,
       options.recentRunLimit
     ),
     counts: {
       inFlight: read.filter((entry) => entry.item.isInFlight).length,
-      doneInWindow: read.filter((entry) => !entry.item.isOpen && entry.item.lastRun !== void 0 && entry.item.lastRun.recordedAt >= windowStart).length,
+      doneInWindow: read.filter((entry) => entry.item.isDoneInWindow).length,
       byStatus: countByStatus(read.map((entry) => entry.item)),
       runsInWindow: totalsOf(runs.filter((run3) => run3.recordedAt >= windowStart)),
       waitingForTrigger: summaries.filter((summary) => summary.isOpen && !summary.labels.includes(config2.trigger.label)).length,
@@ -29929,7 +29932,11 @@ async function summaryOf(dependencies, item) {
     isOpen: issue2.isOpen
   };
 }
-async function readItem(dependencies, item, summary) {
+async function readItem(dependencies, {
+  item,
+  summary,
+  windowStart
+}) {
   const {
     config: config2,
     repoHost,
@@ -29970,6 +29977,7 @@ async function readItem(dependencies, item, summary) {
       stage2
     )
   ).kind === "in-flight");
+  const lastRun = lastRunOf(runs[0]);
   return {
     item: {
       issue: item.issue,
@@ -29977,7 +29985,8 @@ async function readItem(dependencies, item, summary) {
       status: item.status,
       isOpen: summary.isOpen,
       isInFlight: isInFlight2,
-      lastRun: lastRunOf(runs[0]),
+      isDoneInWindow: !summary.isOpen && lastRun !== void 0 && lastRun.recordedAt >= windowStart,
+      lastRun,
       pullRequest
     },
     runs
@@ -29990,6 +29999,17 @@ function lastRunOf(run3) {
     event: run3.event,
     recordedAt: run3.recordedAt
   };
+}
+function latestEventPerRun(runs) {
+  const seen = /* @__PURE__ */ new Set();
+  return runs.filter((run3) => {
+    const key = `${run3.issue.repository}#${run3.issue.number}:${run3.stage}:${run3.attempt}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
 }
 function countByStatus(items) {
   const counts = {};
@@ -37020,6 +37040,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .card.live { border-left-color: var(--live); }
 .card .title { font-weight: 600; overflow-wrap: anywhere; }
 .card .links, .card .run { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.card .run > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .run > div + div { margin-top: 2px; }
 .card .links a + a { margin-left: 10px; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -37029,12 +37051,18 @@ a:hover { text-decoration: underline; }
 .badge.blocked, .badge.stale { background: var(--warn-bg); color: var(--warn); }
 .badge.started { background: var(--live-bg); color: var(--live); }
 .empty { color: var(--muted); font-size: 13px; margin: 4px; }
+.column.is-empty { padding: 6px 10px; }
+.column.is-empty h3 { margin: 2px 0; color: var(--muted); font-weight: 500; }
+.older { color: var(--muted); font-size: 13px; margin: 10px 4px 2px; }
 .activity { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .activity li { display: grid; grid-template-columns: 72px 1fr auto; gap: 10px; align-items: baseline; padding: 8px 12px; border-top: 1px solid var(--line); }
 .activity li:first-child { border-top: 0; }
 .activity .when { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .activity .what { min-width: 0; overflow-wrap: anywhere; }
 footer { margin-top: 24px; color: var(--muted); font-size: 13px; }
+@media (max-width: 600px) {
+  .column.is-empty { order: 1; }
+}
 @media (max-width: 480px) {
   .activity li { grid-template-columns: 1fr auto; }
   .activity .when { grid-column: 1 / -1; }
@@ -37077,6 +37105,23 @@ function link(text, href) {
   return anchor;
 }
 
+// When every repository shares one owner, names drop it; the link's title keeps the full name.
+let dropOwner = false;
+
+function sharesOneOwner(status) {
+  const repositories = status.items.map((item) => item.issue.repository)
+    .concat(status.recentRuns.map((run) => run.issue.repository));
+  const owners = new Set(repositories.map((repository) => REPOSITORY.test(repository) ? repository.split("/")[0] : ""));
+  return owners.size === 1 && !owners.has("");
+}
+
+function issueLink(issue) {
+  const full = issue.repository + "#" + issue.number;
+  const anchor = link(dropOwner ? issue.repository.split("/")[1] + "#" + issue.number : full, issueUrl(issue));
+  anchor.title = full;
+  return anchor;
+}
+
 function issueUrl(issue) {
   return REPOSITORY.test(issue.repository) ? "https://github.com/" + issue.repository + "/issues/" + Number(issue.number) : "";
 }
@@ -37114,7 +37159,7 @@ function takeaway(status) {
   } else {
     parts.push("No run ended in the last " + status.windowDays + " days.");
   }
-  if (status.lastRunAt) { parts.push("Last activity " + ago(status.lastRunAt) + "."); }
+  parts.push(status.lastRunAt ? "Last activity " + ago(status.lastRunAt) + "." : "No activity recorded yet.");
   return parts.join(" ");
 }
 
@@ -37126,7 +37171,7 @@ function figures(status) {
     [status.counts.doneInWindow, "done in " + status.windowDays + " days"],
     [runs.started, "runs started in " + status.windowDays + " days"],
     [ended === 0 ? "\u2013" : Math.round(runs.succeeded / ended * 100) + "%", "of ended runs succeeded"],
-    [status.lastRunAt ? ago(status.lastRunAt) : "never", "last run"],
+    [status.counts.waitingForTrigger, "waiting for the trigger label"],
   ];
 }
 
@@ -37134,19 +37179,25 @@ function card(item) {
   const node = element("article", item.isInFlight ? "card live" : "card");
   node.append(element("div", "title", item.title));
   const links = element("div", "links");
-  links.append(link(item.issue.repository + "#" + item.issue.number, issueUrl(item.issue)));
+  links.append(issueLink(item.issue));
   if (item.pullRequest) { links.append(link("PR #" + item.pullRequest.number, pullUrl(item.pullRequest.url))); }
   node.append(links);
   const run = element("div", "run");
   if (item.lastRun) {
     // A started run that is no longer in flight died without an outcome; the next tick retries it.
     const event = item.lastRun.event === "started" && !item.isInFlight ? "stale" : item.lastRun.event;
-    run.append(badge(event), " " + item.lastRun.stage + " \xB7 attempt " + item.lastRun.attempt + " \xB7 " + ago(item.lastRun.recordedAt));
+    const first = element("div");
+    first.append(badge(event), " " + ago(item.lastRun.recordedAt));
+    run.append(first, element("div", "", item.lastRun.stage + " \xB7 attempt " + item.lastRun.attempt));
   } else {
     run.textContent = "No run yet";
   }
   node.append(run);
   return node;
+}
+
+function recency(item) {
+  return item.lastRun ? new Date(item.lastRun.recordedAt).getTime() : -Infinity;
 }
 
 function columns(status) {
@@ -37157,12 +37208,16 @@ function columns(status) {
   }
   return names.map((name) => {
     const items = status.items.filter((item) => (item.status === null ? "No status" : item.status) === name);
-    const column = element("section", "column");
+    const column = element("section", items.length === 0 ? "column is-empty" : "column");
     const heading = element("h3", "", name);
     heading.append(element("span", "", items.length));
     column.append(heading);
-    if (items.length === 0) { column.append(element("p", "empty", "Empty")); }
-    for (const item of items) { column.append(card(item)); }
+    // A closed issue is shown only while "done in N days" counts it; the older ones are a single line.
+    const shown = items.filter((item) => item.isOpen || item.isDoneInWindow)
+      .sort((left, right) => recency(right) - recency(left));
+    for (const item of shown) { column.append(card(item)); }
+    const older = items.length - shown.length;
+    if (older > 0) { column.append(element("p", "older", "+" + older + " older, not done in the last " + status.windowDays + " days")); }
     return column;
   });
 }
@@ -37173,13 +37228,14 @@ function activity(status) {
     const row = element("li");
     row.append(element("span", "when", ago(run.recordedAt)));
     const what = element("span", "what");
-    what.append(link(run.issue.repository + "#" + run.issue.number, issueUrl(run.issue)), " " + run.title + " \xB7 " + run.stage + " \xB7 attempt " + run.attempt);
+    what.append(issueLink(run.issue), " " + run.title + " \xB7 " + run.stage + " \xB7 attempt " + run.attempt);
     row.append(what, badge(run.event));
     return row;
   });
 }
 
 function render(status) {
+  dropOwner = sharesOneOwner(status);
   document.getElementById("board").textContent = status.boardTitle;
   document.title = "boardwright \xB7 " + status.boardTitle;
   document.getElementById("updated").textContent = "Updated " + new Date(status.generatedAt).toLocaleTimeString();
@@ -37191,8 +37247,8 @@ function render(status) {
   }));
   document.getElementById("columns").replaceChildren(...columns(status));
   document.getElementById("activity").replaceChildren(...activity(status));
-  document.getElementById("footer").textContent = "Waiting for the trigger label: " + status.counts.waitingForTrigger
-    + " \xB7 outside the allowlist: " + status.counts.outsideAllowlist + " \xB7 refreshes every minute; read-only.";
+  document.getElementById("footer").textContent = "Outside the allowlist: " + status.counts.outsideAllowlist
+    + " \xB7 refreshes every minute; read-only.";
 }
 
 async function refresh() {
