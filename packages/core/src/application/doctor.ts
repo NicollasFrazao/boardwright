@@ -68,6 +68,7 @@ export async function diagnose(dependencies: DoctorDependencies): Promise<Doctor
   const checks: DoctorCheck[] = [];
 
   checks.push(...await checkBoard(dependencies));
+  checks.push(...checkBlockedInPlace(dependencies.config.stages));
 
   for (const repository of dependencies.config.repositories) {
     checks.push(...await checkRepository(
@@ -353,6 +354,28 @@ async function checkContext(
   }
 
   return checks;
+}
+
+/**
+ * A stage whose `blocked` Status is the one it starts from leaves a blocked card where it was; say how a
+ * person lets it try again, since moving the card is not possible.
+ */
+function checkBlockedInPlace(stages: readonly StageConfig[]): DoctorCheck[] {
+  return stages.flatMap((stage) => {
+    if (
+      (stage.id !== 'refine'
+      && stage.id !== 'implement')
+      || stage.blocked.status !== stage.when.status
+    ) {
+      return [];
+    }
+
+    return [check(
+      `stage ${stage.id}`,
+      'warn',
+      `blocked.status is "${stage.blocked.status}", the Status the stage starts from: a blocked or denied run waits there until a person adds the trigger label again.`,
+    )];
+  });
 }
 
 function requiredStatuses(stages: readonly StageConfig[]): string[] {

@@ -228,6 +228,11 @@ stage, and a `context` that chooses the playbook from the repository's
 A status is written as `when: { status: Ready }`. The Status options must already exist on the board:
 boardwright never creates them, and `doctor` lists the ones that are missing.
 
+A board without a column for blocked cards can set `blocked` to the stage's own `when` Status. A blocked or
+denied run then leaves the card where it is, and the stage waits for a person instead of trying again: once
+they have answered, they remove the trigger label and add it again. `doctor` warns about this setup so the
+signal is not forgotten.
+
 The `review` stage only comments by default. With `approve: true` it submits its verdict as an approval or
 a change request, so a ruleset that requires approving reviews can pass without a person. That needs a
 GitHub App (`BOARDWRIGHT_APP_ID` and its key, [ADR 0005](.context/docs/adr/0005-github-app-as-the-pipeline-identity.md)):

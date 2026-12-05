@@ -443,12 +443,17 @@ export class GitHubRepoHost implements RepoHostPort {
       },
     );
 
-    const login = events.findLast((event) => isLabeledWith(
+    const labelled = events.findLast((event) => isLabeledWith(
       event,
       label,
-    ))?.actor.login;
+    ));
 
-    if (login === undefined) {
+    const login = labelled?.actor.login;
+
+    if (
+      labelled === undefined
+      || login === undefined
+    ) {
       return undefined;
     }
 
@@ -458,6 +463,7 @@ export class GitHubRepoHost implements RepoHostPort {
         repository,
         login,
       ),
+      labelledAt: new Date(labelled.created_at),
     };
   }
 

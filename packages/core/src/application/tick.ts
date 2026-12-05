@@ -65,6 +65,7 @@ export type SkipReason =
   | 'in-flight'
   | 'up-to-date'
   | 'gave-up'
+  | 'awaiting-person'
   | 'plan-failed';
 
 /** What a tick decided for one item in one stage. */
@@ -339,6 +340,10 @@ async function planItem(
     {
       now: dependencies.clock.now(),
       isResultInPlace: await stage.handler.isResultInPlace(issue),
+      ...stage.handler.holdsBlockedInPlace ? { personSignal: { triggeredAt: (await repoHost.findLabelActor(
+        issue.ref,
+        config.trigger.label,
+      ))?.labelledAt } } : {},
     },
     stageLimits(
       config,
@@ -414,6 +419,11 @@ function actionFor(
     case 'given-up':
       return skip(
         'gave-up',
+        undefined,
+      ).action;
+    case 'awaiting-person':
+      return skip(
+        'awaiting-person',
         undefined,
       ).action;
   }

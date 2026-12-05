@@ -18,7 +18,8 @@ export type RunDecision =
     readonly kind: 'give-up';
     readonly attempts: number;
   }
-  | { readonly kind: 'given-up' };
+  | { readonly kind: 'given-up' }
+  | { readonly kind: 'awaiting-person' };
 
 /** The limits a decision respects. */
 export interface RunLimits {
@@ -34,6 +35,12 @@ export interface RunFacts {
 
   /** Whether the result of the last successful run is still in place (for example, its pull request is open). */
   readonly isResultInPlace: boolean;
+
+  /**
+   * Set when a blocked or denied run leaves the card where the stage starts from, so nothing on the board
+   * changes between ticks: the last time a person added the trigger label, which is their go-ahead.
+   */
+  readonly personSignal?: { readonly triggeredAt: Date | undefined };
 }
 
 interface RunSummary {
@@ -42,6 +49,9 @@ interface RunSummary {
   readonly startedAt: Date;
   readonly hasOutcome: boolean;
   readonly hasSucceeded: boolean;
+
+  /** When the run ended blocked or denied, which asks for a person; `undefined` for any other outcome. */
+  readonly needsPersonSince: Date | undefined;
 }
 
 /**
@@ -49,7 +59,9 @@ interface RunSummary {
  *
  * @remarks
  * The attempt count is the highest attempt ever started, so a run that died without an outcome still
- * counts once it is stale. Giving up is final: only a person changes the config or the markers.
+ * counts once it is stale. Giving up is final: only a person changes the config or the markers. A run that
+ * ended blocked or denied, in a stage that leaves the card where it starts from, waits for a person to add
+ * the trigger label again instead of being retried on the next tick.
  */
 export function decideRun(
   markers: readonly RecordedMarker[],
@@ -78,6 +90,13 @@ export function decideRun(
       kind: 'in-flight',
       runId: latest.runId,
     };
+  }
+
+  if (isAwaitingPerson(
+    latest,
+    facts.personSignal,
+  )) {
+    return { kind: 'awaiting-person' };
   }
 
   if (
@@ -120,6 +139,20 @@ export function isClaimWinner(
   return firstClaim?.runId === runId;
 }
 
+function isAwaitingPerson(
+  run: RunSummary,
+  signal: RunFacts['personSignal'],
+): boolean {
+  if (
+    signal === undefined
+    || run.needsPersonSince === undefined
+  ) {
+    return false;
+  }
+
+  return signal.triggeredAt === undefined || signal.triggeredAt.getTime() <= run.needsPersonSince.getTime();
+}
+
 function isInFlight(
   run: RunSummary,
   now: Date,
@@ -154,5 +187,6 @@ function latestRun(markers: readonly RecordedMarker[]): RunSummary | undefined {
     startedAt: latest.recordedAt,
     hasOutcome: outcomes.length > 0,
     hasSucceeded: outcomes.some((marker) => marker.event === 'succeeded'),
+    needsPersonSince: outcomes.find((marker) => marker.event === 'blocked' || marker.event === 'denied')?.recordedAt,
   };
 }

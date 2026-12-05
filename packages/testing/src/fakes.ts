@@ -766,6 +766,7 @@ export function scenario(config: PipelineConfig = baseConfig()): Scenario {
     {
       login: 'maintainer',
       permission: 'maintain',
+      labelledAt: new Date('2026-01-01T00:00:00Z'),
     },
   );
 

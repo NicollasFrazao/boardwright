@@ -56,6 +56,12 @@ export interface StageHandler {
   /** Where a card goes when the last run succeeded and its result is still in place. */
   readonly repairStatus: string | undefined;
   readonly giveUpStatus: string | undefined;
+
+  /**
+   * Whether a blocked or denied run leaves the card in the Status the stage starts from, so a person's
+   * go-ahead has to be the trigger label added again (`blocked.status` equal to `when.status`).
+   */
+  readonly holdsBlockedInPlace: boolean;
   precondition(issue: Issue): Promise<StagePrecondition | undefined>;
 
   /** Whether the result of the last successful run still stands (an open pull request, a review of the head). */
@@ -95,6 +101,7 @@ export function handlerFor(
         claimStatus: stage.claim.status,
         repairStatus: stage.done.status,
         giveUpStatus: stage.blocked.status,
+        holdsBlockedInPlace: stage.blocked.status === stage.when.status,
         precondition: () => Promise.resolve(undefined),
         isResultInPlace: async (issue) => await openPullRequest(issue) !== undefined,
         run: (issue) => runImplementStage(
@@ -115,6 +122,7 @@ export function handlerFor(
         claimStatus: undefined,
         repairStatus: undefined,
         giveUpStatus: undefined,
+        holdsBlockedInPlace: false,
         precondition: async (issue) => await openPullRequest(issue) === undefined ? NO_PULL_REQUEST : undefined,
         isResultInPlace: async (issue) => {
           const pullRequest = await openPullRequest(issue);
@@ -140,6 +148,7 @@ export function handlerFor(
         claimStatus: undefined,
         repairStatus: stage.done.status,
         giveUpStatus: stage.blocked.status,
+        holdsBlockedInPlace: stage.blocked.status === stage.when.status,
         precondition: () => Promise.resolve(undefined),
         isResultInPlace: (issue) => hasPlan(
           dependencies.repoHost,
@@ -175,6 +184,7 @@ export function handlerFor(
         claimStatus: undefined,
         repairStatus: undefined,
         giveUpStatus: undefined,
+        holdsBlockedInPlace: false,
         precondition: async (issue) => {
           const pullRequest = await openPullRequest(issue);
 
@@ -226,6 +236,7 @@ function verifyHandler(
     claimStatus: undefined,
     repairStatus: undefined,
     giveUpStatus: undefined,
+    holdsBlockedInPlace: false,
     precondition: async (issue) => {
       const facts = await factsOf(issue);
 
@@ -257,6 +268,7 @@ function mergeHandler(
     claimStatus: undefined,
     repairStatus: undefined,
     giveUpStatus: undefined,
+    holdsBlockedInPlace: false,
     precondition: async (issue) => {
       const judgement = await judge(
         dependencies,
