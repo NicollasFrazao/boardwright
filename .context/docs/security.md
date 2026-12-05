@@ -138,8 +138,9 @@ before it, it still cannot do:
 - **Files.** The script runs in Anthropic's sandbox runtime, with the same `CREDENTIAL_PATHS` hidden as the
   agent's shell (`~/.config/gh`, `~/.config/boardwright`, `~/.ssh`…). It writes only in the checkout and a
   scratch directory, removed after the run.
-- **Network.** Only `provider.sandbox.allowedDomains` and the local machine, so the started application
-  and the check reach each other and nothing else. With `allowUnixSockets`, the Docker and other dangerous
+- **Network.** `prepare` reaches only `provider.sandbox.allowedDomains`; `start`, `run` and `stop` reach
+  only the local machine, so the started application and the check reach each other and nothing else,
+  unless the config sets `allowNetwork` ([ADR 0007](adr/0007-verify-checks-offline-after-a-prepare-phase.md)). With `allowUnixSockets`, the Docker and other dangerous
   sockets stay hidden, as for the agent, so `start` cannot use Docker.
 - **Environment.** A short list (`PATH`, `HOME`, the locale) plus `passEnvironment`. A credential variable
   (`CREDENTIAL_ENV_VARS`) or any `BOARDWRIGHT_*` variable is never passed, even when listed.

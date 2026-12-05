@@ -116,6 +116,7 @@ describe('the verify stage config', () => {
       id: 'verify',
       when: { status: 'In review' },
       run: 'make e2e',
+      allowNetwork: false,
       readyTimeoutSeconds: 120,
       passEnvironment: [],
     });

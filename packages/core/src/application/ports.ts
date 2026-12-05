@@ -337,6 +337,9 @@ export interface ShellRequest {
 
   /** Names of the runner's variables the script may see; the adapter never passes a credential. */
   readonly passEnvironment: readonly string[];
+
+  /** `allowed`: the sandbox's allowed hosts and the local machine. `local`: the local machine only. */
+  readonly network: 'allowed' | 'local';
 }
 
 /** How a script ended. */

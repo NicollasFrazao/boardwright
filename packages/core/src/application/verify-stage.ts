@@ -94,12 +94,14 @@ export async function runVerifyStage(
       );
     }
 
-    const result = await dependencies.shell.run({
-      cwd: workspace.path,
-      script: buildVerifyScript(run.stage),
-      timeoutMs: run.timeoutMs,
-      passEnvironment: run.stage.passEnvironment,
-    });
+    const {
+      result,
+      command,
+    } = await runPhases(
+      dependencies,
+      run,
+      workspace.path,
+    );
 
     const verdict: VerifyResult = result.exitCode === 0 ? 'passed' : 'failed';
 
@@ -110,7 +112,7 @@ export async function runVerifyStage(
       },
       verifyComment({
         pullRequest,
-        stage: run.stage,
+        command,
         result,
         verdict,
         timeoutMs: run.timeoutMs,
@@ -124,6 +126,57 @@ export async function runVerifyStage(
   } finally {
     await dependencies.workspaces.dispose(workspace);
   }
+}
+
+/**
+ * Runs `prepare` with the allowed hosts, then the check with the local machine only (unless the stage allows
+ * the network), both within the stage's one time limit; a failed `prepare` is the result, and the check
+ * does not run.
+ */
+async function runPhases(
+  dependencies: VerifyStageDependencies,
+  run: VerifyRun,
+  cwd: string,
+): Promise<{
+  readonly result: ShellResult;
+  readonly command: string;
+}> {
+  const startedAt = dependencies.clock.now().getTime();
+  const stage = run.stage;
+
+  if (stage.prepare !== undefined) {
+    const prepared = await dependencies.shell.run({
+      cwd,
+      script: `# Built by the boardwright verify stage from the pipeline config.\nset -u\n(\n${stage.prepare}\n)\n`,
+      timeoutMs: run.timeoutMs,
+      passEnvironment: stage.passEnvironment,
+      network: 'allowed',
+    });
+
+    if (prepared.exitCode !== 0) {
+      return {
+        result: prepared,
+        command: `${firstLine(stage.prepare)} (prepare)`,
+      };
+    }
+  }
+
+  const remainingMs = run.timeoutMs - (dependencies.clock.now().getTime() - startedAt);
+
+  return {
+    result: remainingMs <= 0 ? {
+      exitCode: undefined,
+      output: '',
+      isTimedOut: true,
+    } : await dependencies.shell.run({
+      cwd,
+      script: buildVerifyScript(stage),
+      timeoutMs: remainingMs,
+      passEnvironment: stage.passEnvironment,
+      network: stage.allowNetwork ? 'allowed' : 'local',
+    }),
+    command: firstLine(stage.run),
+  };
 }
 
 /**
@@ -201,14 +254,14 @@ function waitForPortLines(
 
 function verifyComment(input: {
   readonly pullRequest: PullRequest;
-  readonly stage: VerifyStageConfig;
+  readonly command: string;
   readonly result: ShellResult;
   readonly verdict: VerifyResult;
   readonly timeoutMs: number;
 }): string {
   const {
     pullRequest,
-    stage,
+    command,
     result,
     verdict,
   } = input;
@@ -224,7 +277,7 @@ function verifyComment(input: {
     }),
     `**boardwright verify** · ${verdict}`,
     '',
-    `${inlineCode(stage.run)} ${endOf(input)} on ${shortSha(pullRequest.headSha)}.`,
+    `${inlineCode(command)} ${endOf(input)} on ${shortSha(pullRequest.headSha)}.`,
     '',
     '<details><summary>Output (the last lines)</summary>',
     '',
@@ -260,12 +313,15 @@ function codeBlock(text: string): string {
   return `${fence}text\n${text}\n${fence}`;
 }
 
-/** The command as inline code: its first line, with an ellipsis when it has more. */
-function inlineCode(command: string): string {
+/** The first line of a command, with an ellipsis when it has more. */
+function firstLine(command: string): string {
   const [first = ''] = command.split('\n');
-  const shown = first === command ? first : `${first} …`;
 
-  return shown.includes('`') ? `\`\` ${shown} \`\`` : `\`${shown}\``;
+  return first === command ? first : `${first} …`;
+}
+
+function inlineCode(text: string): string {
+  return text.includes('`') ? `\`\` ${text} \`\`` : `\`${text}\``;
 }
 
 function shortSha(sha: string): string {

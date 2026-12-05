@@ -127,6 +127,7 @@ describe('the verify stage', () => {
         script: buildVerifyScript(stageOf(world)),
         timeoutMs: 3_600_000,
         passEnvironment: ['DB_SOCKET'],
+        network: 'local',
       },
     ]);
 
@@ -193,6 +194,92 @@ describe('the verify stage', () => {
     await tick(notRun.dependencies);
 
     expect(notRun.repoHost.bodies(PULL_REQUEST)[0]).toContain('`` echo `date` `` could not run on abc1234.');
+  });
+
+  it('runs prepare with the allowed hosts first, then the check with the local machine only, within one time limit', async () => {
+    const world = verifyWorld(verifyStage({
+      prepare: 'composer install\nnpm ci',
+      timeoutMinutes: 20,
+    }));
+
+    const run = world.shell.run.bind(world.shell);
+
+    // prepare takes five minutes of the twenty.
+    world.shell.run = async (request) => {
+      const result = await run(request);
+
+      world.clock.advance(300_000);
+
+      return result;
+    };
+
+    await tick(world.dependencies);
+
+    expect(world.shell.requests.map((request) => [
+      request.network,
+      request.timeoutMs,
+    ])).toEqual([
+      [
+        'allowed',
+        1_200_000,
+      ],
+      [
+        'local',
+        900_000,
+      ],
+    ]);
+
+    expect(world.shell.requests[0]?.script).toBe('# Built by the boardwright verify stage from the pipeline config.\nset -u\n(\ncomposer install\nnpm ci\n)\n');
+    expect(parseVerifyMarker(world.repoHost.bodies(PULL_REQUEST)[0] ?? '')?.result).toBe('passed');
+  });
+
+  it('records a failed prepare as the result and does not run the check', async () => {
+    const world = verifyWorld(verifyStage({ prepare: 'composer install\nnpm ci' }));
+
+    world.shell.result = {
+      exitCode: 1,
+      output: 'Could not resolve host: repo.packagist.org',
+      isTimedOut: false,
+    };
+
+    await tick(world.dependencies);
+
+    expect(world.shell.requests).toHaveLength(1);
+
+    const [comment = ''] = world.repoHost.bodies(PULL_REQUEST);
+
+    expect(parseVerifyMarker(comment)?.result).toBe('failed');
+    expect(comment).toContain('`composer install … (prepare)` exited with 1 on abc1234.');
+    expect(comment).toContain('Could not resolve host');
+  });
+
+  it('times the check out without running it when prepare used the whole limit, and gives the check the network when allowed', async () => {
+    const world = verifyWorld(verifyStage({
+      prepare: 'composer install',
+      allowNetwork: true,
+      timeoutMinutes: 20,
+    }));
+
+    const run = world.shell.run.bind(world.shell);
+
+    world.shell.run = async (request) => {
+      const result = await run(request);
+
+      world.clock.advance(1_200_000);
+
+      return result;
+    };
+
+    await tick(world.dependencies);
+
+    expect(world.shell.requests.map((request) => request.network)).toEqual(['allowed']);
+    expect(world.repoHost.bodies(PULL_REQUEST)[0]).toContain('`make e2e` timed out after 20 minutes on abc1234.');
+
+    const open = verifyWorld(verifyStage({ allowNetwork: true }));
+
+    await tick(open.dependencies);
+
+    expect(open.shell.requests.map((request) => request.network)).toEqual(['allowed']);
   });
 
   it('waits for an approving review of the head, without checking anything out', async () => {
