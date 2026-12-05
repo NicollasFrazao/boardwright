@@ -7376,12 +7376,12 @@ import { constants } from "node:fs";
 import {
   access as access2,
   readFile as readFile3,
-  writeFile as writeFile2
+  writeFile as writeFile3
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import {
   delimiter,
-  join as join4
+  join as join5
 } from "node:path";
 
 // packages/agent-claude/src/claude-provider.ts
@@ -7426,6 +7426,58 @@ function findFutureDatedPaths(paths, today) {
     return groups !== void 0 && `${groups.year}-${groups.month}-${groups.day}` > today;
   });
 }
+
+// packages/core/src/domain/credentials.ts
+var CREDENTIAL_PATHS = [
+  "~/.config/gh",
+  "~/.config/boardwright",
+  "~/.claude/.credentials.json",
+  "~/.ssh",
+  "~/.aws",
+  "~/.azure",
+  "~/.config/gcloud",
+  "~/.kube",
+  "~/.docker/config.json",
+  "~/.npmrc",
+  "~/.git-credentials",
+  "~/.netrc",
+  "~/.pypirc",
+  "~/.composer/auth.json",
+  "~/.config/composer/auth.json"
+];
+var CREDENTIAL_ENV_VARS = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "AZURE_CLIENT_SECRET",
+  "ANTHROPIC_FOUNDRY_API_KEY",
+  "NPM_TOKEN",
+  "NODE_AUTH_TOKEN",
+  "COMPOSER_AUTH",
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "BOARDWRIGHT_GITHUB_TOKEN",
+  "BOARDWRIGHT_MERGE_TOKEN",
+  "BOARDWRIGHT_APP_PRIVATE_KEY"
+];
+var DANGEROUS_SOCKET_PATHS = [
+  "/var/run/docker.sock",
+  "/run/docker.sock",
+  "/run/containerd",
+  "/var/run/containerd",
+  "/run/user",
+  "/run/dbus",
+  "/var/run/dbus",
+  // eslint-disable-next-line sonarjs/publicly-writable-directories -- a path hidden from the agent, never written to
+  "/tmp/.X11-unix",
+  "/run/snapd.socket",
+  "/run/snapd-snap.socket"
+];
 
 // packages/core/src/domain/pipeline.ts
 var PREVC_PHASES = [
@@ -27407,6 +27459,8 @@ var mergeStage = external_exports.object({
   ]).default("squash"),
   require: external_exports.object({
     agentApproval: external_exports.boolean().default(true),
+    /** Merges only a head the verify stage passed; off by default, since the stage is opt-in. */
+    verify: external_exports.boolean().default(false),
     maxChangedLines: external_exports.int().positive().default(DEFAULT_MAX_CHANGED_LINES),
     deniedPaths: external_exports.array(external_exports.string().min(1)).default([...DEFAULT_MERGE_DENIED_PATHS]),
     optInLabel: external_exports.string().min(1).nullable().default("boardwright:merge"),
@@ -27416,6 +27470,36 @@ var mergeStage = external_exports.object({
   maxTurns: external_exports.int().positive().optional(),
   timeoutMinutes: external_exports.int().positive().optional()
 }).strict();
+var DEFAULT_READY_TIMEOUT_SECONDS = 120;
+var HIGHEST_PORT = 65535;
+var command = external_exports.string().trim().min(1);
+var variableName = external_exports.string().regex(
+  /^[A-Z_][A-Z0-9_]*$/u,
+  "expected an environment variable name"
+);
+var verifyStage = external_exports.object({
+  id: external_exports.literal("verify"),
+  when: external_exports.object({ status: statusName }).prefault({ status: "In review" }),
+  /** Starts the application in the background, for as long as `run` runs; leave it out when `run` needs no server. */
+  start: command.optional(),
+  /** A local port `run` waits for until the started application accepts connections on it. */
+  waitForPort: external_exports.int().min(1).max(HIGHEST_PORT).optional(),
+  readyTimeoutSeconds: external_exports.int().positive().default(DEFAULT_READY_TIMEOUT_SECONDS),
+  /** The check itself: its exit code is the result. */
+  run: command,
+  /** Runs after `run`, whatever happened, before the started application is stopped. */
+  stop: command.optional(),
+  /** Variables of the runner's environment the commands see; credentials are never passed, even when listed. */
+  passEnvironment: external_exports.array(variableName).default([]),
+  maxAttempts: external_exports.int().positive().optional(),
+  timeoutMinutes: external_exports.int().positive().optional()
+}).strict().refine(
+  (stage2) => stage2.waitForPort === void 0 || stage2.start !== void 0,
+  {
+    error: "waitForPort needs a start command",
+    path: ["waitForPort"]
+  }
+);
 var stage = external_exports.discriminatedUnion(
   "id",
   [
@@ -27423,6 +27507,7 @@ var stage = external_exports.discriminatedUnion(
     reviewStage,
     addressFeedbackStage,
     refineStage,
+    verifyStage,
     mergeStage
   ]
 );
@@ -27519,7 +27604,7 @@ function parsePipelineConfig(input2) {
 function stageLimits(config2, stageConfig) {
   const timeoutMinutes = stageConfig.timeoutMinutes ?? config2.guardRails.timeoutMinutes;
   return {
-    maxTurns: stageConfig.maxTurns ?? config2.guardRails.maxTurns,
+    maxTurns: (stageConfig.id === "verify" ? void 0 : stageConfig.maxTurns) ?? config2.guardRails.maxTurns,
     timeoutMs: timeoutMinutes * MS_PER_MINUTE,
     maxAttempts: stageConfig.maxAttempts ?? config2.guardRails.maxAttempts,
     staleAfterMs: (timeoutMinutes + STALE_GRACE_MINUTES) * MS_PER_MINUTE
@@ -27678,7 +27763,7 @@ function buildFeedbackPrompt(input2) {
     "",
     "## Rules",
     "",
-    "1. Fix what the review threads and the failing checks below point at, and nothing else.",
+    "1. Fix what the review threads, the failing checks and a failed verify below point at, and nothing else.",
     "2. Run the repository's local quality gate and fix every finding before you finish.",
     `3. Commit on \`${workspace.branch}\`. Do not push, do not rewrite history and do not reply on GitHub: the pipeline checks your commits, pushes them and resolves the threads you addressed.`,
     `4. Never change these paths; a change to any of them discards the run: ${deniedPaths}.`,
@@ -27699,6 +27784,10 @@ function buildFeedbackPrompt(input2) {
       "Failing checks:",
       ...checks
     ] : [],
+    ...feedback.verifyFailure === void 0 ? [] : [
+      "The verify stage ran the repository's check against the running application, and it failed:",
+      fenced(feedback.verifyFailure)
+    ],
     "</feedback>",
     "",
     ISSUE_HEADING,
@@ -28129,15 +28218,15 @@ async function record2(pass, action, apply) {
     });
     return false;
   }
-  const outcome6 = await attempt(
+  const outcome7 = await attempt(
     pass,
     apply
   );
   pass.entries.push({
     action,
-    result: outcome6.isOk ? { kind: "applied" } : {
+    result: outcome7.isOk ? { kind: "applied" } : {
       kind: "error",
-      message: outcome6.message
+      message: outcome7.message
     }
   });
   pass.dependencies.logger.info(
@@ -28145,10 +28234,10 @@ async function record2(pass, action, apply) {
     {
       action,
       issue: formatIssueRef(action.issue),
-      result: outcome6.isOk ? "applied" : "error"
+      result: outcome7.isOk ? "applied" : "error"
     }
   );
-  return outcome6.isOk;
+  return outcome7.isOk;
 }
 async function attempt(pass, run3) {
   try {
@@ -28171,7 +28260,7 @@ async function attempt(pass, run3) {
 
 // packages/core/src/application/feedback-stage.ts
 function hasFeedback(feedback) {
-  return feedback.threads.length > 0 || feedback.failingChecks.length > 0;
+  return feedback.threads.length > 0 || feedback.failingChecks.length > 0 || feedback.verifyFailure !== void 0;
 }
 async function runFeedbackStage(dependencies, run3) {
   const repository = run3.issue.ref.repository;
@@ -28453,6 +28542,12 @@ function blockingFailures(facts, policy) {
       "The review of the head commit asks for changes."
     ));
   }
+  if (policy.requireVerify && facts.verifyResult === "failed") {
+    failures.push(failure2(
+      "verify-failed",
+      "The verify stage failed on the head commit."
+    ));
+  }
   if (facts.changedLines > policy.maxChangedLines) {
     failures.push(failure2(
       "too-large",
@@ -28485,6 +28580,12 @@ function waitingFailures(facts, policy) {
     failures.push(failure2(
       "review-missing",
       "The head commit has no review from the pipeline yet."
+    ));
+  }
+  if (policy.requireVerify && facts.verifyResult === void 0) {
+    failures.push(failure2(
+      "verify-missing",
+      "The verify stage has not run on the head commit yet."
     ));
   }
   return failures;
@@ -28524,6 +28625,7 @@ var VETO_KEY = "gatekeeper-veto";
 function policyOf(stage2) {
   return {
     requireAgentApproval: stage2.require.agentApproval,
+    requireVerify: stage2.require.verify,
     maxChangedLines: stage2.require.maxChangedLines,
     deniedPaths: stage2.require.deniedPaths,
     optInLabel: stage2.require.optInLabel ?? void 0,
@@ -28932,6 +29034,209 @@ function outcome5(event, detail) {
   };
 }
 
+// packages/core/src/domain/verify-marker.ts
+var VERIFY_MARKER_VERSION = 1;
+var VERIFY_MARKER_PATTERN = /<!-- boardwright:verify v=(?<version>\d+) result=(?<result>[a-z]+) head=(?<head>[0-9a-f]{7,64}) -->/u;
+function formatVerifyMarker(marker) {
+  return `<!-- boardwright:verify v=${VERIFY_MARKER_VERSION} result=${marker.result} head=${marker.headSha} -->`;
+}
+function parseVerifyMarker(body) {
+  const groups = VERIFY_MARKER_PATTERN.exec(body)?.groups;
+  const result = groups?.result;
+  if (groups?.version !== String(VERIFY_MARKER_VERSION) || groups.head === void 0 || result !== "passed" && result !== "failed") {
+    return void 0;
+  }
+  return {
+    result,
+    headSha: groups.head
+  };
+}
+
+// packages/core/src/application/verify-stage.ts
+var START_EXITED_CODE = 125;
+var NOT_READY_CODE = 124;
+var STOP_GRACE_CHECKS = 50;
+var START_LOG_LINES = 50;
+var MAX_OUTPUT_CHARACTERS = 12e3;
+var SHORT_SHA_LENGTH = 7;
+var MIN_FENCE_LENGTH = 3;
+var MS_PER_MINUTE2 = 6e4;
+async function runVerifyStage(dependencies, run3) {
+  const repository = run3.issue.ref.repository;
+  const branch = implementBranch(run3.issue.ref.number);
+  const pullRequest = await dependencies.repoHost.findOpenPullRequest(
+    repository,
+    branch
+  );
+  if (pullRequest === void 0) {
+    return outcome6(
+      "failed",
+      `There is no open pull request from ${branch} to verify.`
+    );
+  }
+  const workspace = await dependencies.workspaces.prepare({
+    repository,
+    branch,
+    base: await dependencies.repoHost.getDefaultBranch(repository)
+  });
+  try {
+    if (workspace.startSha !== pullRequest.headSha) {
+      return outcome6(
+        "failed",
+        `${branch} moved from ${shortSha(pullRequest.headSha)} to ${shortSha(workspace.startSha)}; a later tick verifies the new head.`
+      );
+    }
+    const result = await dependencies.shell.run({
+      cwd: workspace.path,
+      script: buildVerifyScript(run3.stage),
+      timeoutMs: run3.timeoutMs,
+      passEnvironment: run3.stage.passEnvironment
+    });
+    const verdict = result.exitCode === 0 ? "passed" : "failed";
+    await dependencies.repoHost.addComment(
+      {
+        repository,
+        number: pullRequest.number
+      },
+      verifyComment({
+        pullRequest,
+        stage: run3.stage,
+        result,
+        verdict,
+        timeoutMs: run3.timeoutMs
+      })
+    );
+    return outcome6(
+      "succeeded",
+      `Verified ${pullRequest.url} at ${shortSha(pullRequest.headSha)}: ${verdict}.`
+    );
+  } finally {
+    await dependencies.workspaces.dispose(workspace);
+  }
+}
+function buildVerifyScript(stage2) {
+  const lines2 = [
+    "# Built by the boardwright verify stage from the pipeline config.",
+    "set -u",
+    'started=""',
+    // Next to the script: the one directory besides the checkout that the shell lets it write.
+    'start_log="${BASH_SOURCE[0]%/*}/start.log"',
+    "finish() {",
+    ...stage2.stop === void 0 ? [] : [
+      '  echo "== stop"',
+      `  (
+${stage2.stop}
+  ) || true`
+    ],
+    // Waits until the whole group is gone, so its port is free when the script ends; SIGKILL after the grace.
+    '  if [ -z "$started" ]; then return; fi',
+    '  kill -- "-$started" 2>/dev/null',
+    `  for _ in $(seq 1 ${STOP_GRACE_CHECKS}); do kill -0 -- "-$started" 2>/dev/null || return 0; sleep 0.1; done`,
+    '  kill -KILL -- "-$started" 2>/dev/null',
+    "}",
+    "trap finish EXIT"
+  ];
+  if (stage2.start !== void 0) {
+    lines2.push(
+      "set -m",
+      `{
+${stage2.start}
+} >"$start_log" 2>&1 &`,
+      "started=$!",
+      "set +m",
+      ...stage2.waitForPort === void 0 ? [] : waitForPortLines(
+        stage2.waitForPort,
+        stage2.readyTimeoutSeconds
+      )
+    );
+  }
+  lines2.push(
+    'echo "== run"',
+    `(
+${stage2.run}
+)`,
+    "status=$?",
+    ...stage2.start === void 0 ? [] : [
+      `if [ "$status" -ne 0 ]; then echo "== start output (last ${START_LOG_LINES} lines)"; tail -n ${START_LOG_LINES} "$start_log"; fi`
+    ],
+    'exit "$status"'
+  );
+  return `${lines2.join("\n")}
+`;
+}
+function waitForPortLines(port, readyTimeoutSeconds) {
+  const showLog = `tail -n ${START_LOG_LINES} "$start_log"`;
+  return [
+    `ready_by=$((SECONDS + ${readyTimeoutSeconds}))`,
+    `until (exec 3<>/dev/tcp/127.0.0.1/${port}) 2>/dev/null; do`,
+    `  if ! kill -0 "$started" 2>/dev/null; then echo "The start command exited before port ${port} accepted connections."; ${showLog}; exit ${START_EXITED_CODE}; fi`,
+    `  if [ "$SECONDS" -ge "$ready_by" ]; then echo "Port ${port} did not accept connections within ${readyTimeoutSeconds} seconds."; ${showLog}; exit ${NOT_READY_CODE}; fi`,
+    "  sleep 1",
+    "done"
+  ];
+}
+function verifyComment(input2) {
+  const {
+    pullRequest,
+    stage: stage2,
+    result,
+    verdict
+  } = input2;
+  const output2 = result.output.length > MAX_OUTPUT_CHARACTERS ? `\u2026${result.output.slice(-MAX_OUTPUT_CHARACTERS)}` : result.output;
+  return [
+    formatVerifyMarker({
+      result: verdict,
+      headSha: pullRequest.headSha
+    }),
+    `**boardwright verify** \xB7 ${verdict}`,
+    "",
+    `${inlineCode2(stage2.run)} ${endOf(input2)} on ${shortSha(pullRequest.headSha)}.`,
+    "",
+    "<details><summary>Output (the last lines)</summary>",
+    "",
+    codeBlock(output2 === "" ? "(no output)" : output2),
+    "",
+    "</details>"
+  ].join("\n");
+}
+function endOf(input2) {
+  if (input2.result.isTimedOut) {
+    return `timed out after ${Math.round(input2.timeoutMs / MS_PER_MINUTE2)} minutes`;
+  }
+  return input2.result.exitCode === void 0 ? "could not run" : `exited with ${input2.result.exitCode}`;
+}
+function codeBlock(text) {
+  const longest = Math.max(
+    0,
+    ...(text.match(/`+/gu) ?? []).map((run3) => run3.length)
+  );
+  const fence = "`".repeat(Math.max(
+    MIN_FENCE_LENGTH,
+    longest + 1
+  ));
+  return `${fence}text
+${text}
+${fence}`;
+}
+function inlineCode2(command2) {
+  const [first = ""] = command2.split("\n");
+  const shown = first === command2 ? first : `${first} \u2026`;
+  return shown.includes("`") ? `\`\` ${shown} \`\`` : `\`${shown}\``;
+}
+function shortSha(sha) {
+  return sha.slice(
+    0,
+    SHORT_SHA_LENGTH
+  );
+}
+function outcome6(event, detail) {
+  return {
+    event,
+    detail,
+    pullRequest: void 0
+  };
+}
+
 // packages/core/src/application/stages.ts
 var NO_PULL_REQUEST = "no-pull-request";
 function handlerFor(dependencies, stage2) {
@@ -29017,6 +29322,12 @@ function handlerFor(dependencies, stage2) {
           event
         )
       };
+    case "verify":
+      return verifyHandler(
+        dependencies,
+        stage2,
+        limits.timeoutMs
+      );
     case "merge":
       return mergeHandler(
         dependencies,
@@ -29050,6 +29361,40 @@ function handlerFor(dependencies, stage2) {
         statusAfter: () => void 0
       };
   }
+}
+function verifyHandler(dependencies, stage2, timeoutMs) {
+  const factsOf = async (issue2) => {
+    const pullRequest = await dependencies.repoHost.findOpenPullRequest(
+      issue2.ref.repository,
+      implementBranch(issue2.ref.number)
+    );
+    return pullRequest === void 0 ? void 0 : await dependencies.repoHost.getMergeFacts(
+      issue2.ref.repository,
+      pullRequest.number
+    );
+  };
+  return {
+    claimStatus: void 0,
+    repairStatus: void 0,
+    giveUpStatus: void 0,
+    precondition: async (issue2) => {
+      const facts = await factsOf(issue2);
+      if (facts === void 0) {
+        return NO_PULL_REQUEST;
+      }
+      return facts.agentVerdict === "approve" ? void 0 : "verify-waiting";
+    },
+    isResultInPlace: async (issue2) => (await factsOf(issue2))?.verifyResult !== void 0,
+    run: (issue2) => runVerifyStage(
+      dependencies,
+      {
+        issue: issue2,
+        stage: stage2,
+        timeoutMs
+      }
+    ),
+    statusAfter: () => void 0
+  };
 }
 function mergeHandler(dependencies, stage2, limits) {
   return {
@@ -29449,7 +29794,7 @@ async function runStage(dependencies, stage2, item, run3) {
     item,
     stage2.handler.claimStatus
   );
-  const outcome6 = await runSafely(
+  const outcome7 = await runSafely(
     stage2.handler,
     issue2
   );
@@ -29458,21 +29803,21 @@ async function runStage(dependencies, stage2, item, run3) {
     markerComment(
       {
         ...marker,
-        event: outcome6.event
+        event: outcome7.event
       },
-      `Attempt ${run3.attempt} of the ${stageId} stage ended: ${outcome6.event}.
+      `Attempt ${run3.attempt} of the ${stageId} stage ended: ${outcome7.event}.
 
-${outcome6.detail}`
+${outcome7.detail}`
     )
   );
   await moveTo(
     dependencies,
     item,
-    stage2.handler.statusAfter(outcome6.event)
+    stage2.handler.statusAfter(outcome7.event)
   );
   return {
     kind: "completed",
-    outcome: outcome6
+    outcome: outcome7
   };
 }
 async function runSafely(handler2, issue2) {
@@ -29868,7 +30213,7 @@ async function checkMergeLabels(dependencies, repository) {
   return checks;
 }
 function runsAnAgent(stage2) {
-  return stage2.id !== "merge" || stage2.mode === "agent";
+  return stage2.id !== "verify" && (stage2.id !== "merge" || stage2.mode === "agent");
 }
 async function checkContext(dependencies, repository, stage2) {
   const subject = `${repository} ${stage2.id}`;
@@ -29927,6 +30272,7 @@ function statusesOf(stage2) {
       ];
     case "review":
     case "address-feedback":
+    case "verify":
     case "merge":
       return [stage2.when.status];
   }
@@ -30025,46 +30371,9 @@ var READ_TOOLS = /* @__PURE__ */ new Map([
     ["path"]
   ]
 ]);
-var CREDENTIAL_PATHS = [
-  "~/.config/gh",
-  "~/.config/boardwright",
-  "~/.claude/.credentials.json",
-  "~/.ssh",
-  "~/.aws",
-  "~/.azure",
-  "~/.config/gcloud",
-  "~/.kube",
-  "~/.docker/config.json",
-  "~/.npmrc",
-  "~/.git-credentials",
-  "~/.netrc",
-  "~/.pypirc",
-  "~/.composer/auth.json",
-  "~/.config/composer/auth.json"
-];
-var CREDENTIAL_ENV_VARS = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "AWS_ACCESS_KEY_ID",
-  "AWS_SECRET_ACCESS_KEY",
-  "AWS_SESSION_TOKEN",
-  "AWS_BEARER_TOKEN_BEDROCK",
-  "GOOGLE_APPLICATION_CREDENTIALS",
-  "AZURE_CLIENT_SECRET",
-  "ANTHROPIC_FOUNDRY_API_KEY",
-  "NPM_TOKEN",
-  "NODE_AUTH_TOKEN",
-  "COMPOSER_AUTH",
-  "GITHUB_TOKEN",
-  "GH_TOKEN",
-  "BOARDWRIGHT_GITHUB_TOKEN",
-  "BOARDWRIGHT_MERGE_TOKEN",
-  "BOARDWRIGHT_APP_PRIVATE_KEY"
-];
 var GLOB_SYNTAX = /[*?[{]/u;
 var FORBIDDEN_COMMAND = /\bgit\s+push\b|(?:^|[;&|(\s])gh\s/u;
-var MS_PER_MINUTE2 = 6e4;
+var MS_PER_MINUTE3 = 6e4;
 var UNATTENDED = [
   "You are running unattended inside boardwright, an agentic delivery pipeline. No one answers questions during this session.",
   'If you cannot go on without a decision from a person, stop and report status "blocked" with exactly what is missing.',
@@ -30128,19 +30437,6 @@ var WRITE_TOOLS = [
   "Write",
   "MultiEdit",
   "NotebookEdit"
-];
-var DANGEROUS_SOCKET_PATHS = [
-  "/var/run/docker.sock",
-  "/run/docker.sock",
-  "/run/containerd",
-  "/var/run/containerd",
-  "/run/user",
-  "/run/dbus",
-  "/var/run/dbus",
-  // eslint-disable-next-line sonarjs/publicly-writable-directories -- a path hidden from the agent, never written to
-  "/tmp/.X11-unix",
-  "/run/snapd.socket",
-  "/run/snapd-snap.socket"
 ];
 var ClaudeAgentProvider = class {
   query;
@@ -30454,7 +30750,7 @@ function toReviewResult(output2) {
   };
 }
 function timedOut(request2) {
-  return failed(`The agent session ran out of time after ${Math.round(request2.timeoutMs / MS_PER_MINUTE2)} minutes.`);
+  return failed(`The agent session ran out of time after ${Math.round(request2.timeoutMs / MS_PER_MINUTE3)} minutes.`);
 }
 function failed(summary) {
   return {
@@ -30780,6 +31076,269 @@ function lines(output2) {
   return output2.split("\n").map((line) => line.trim()).filter((line) => line !== "");
 }
 
+// packages/shell/src/sandboxed-shell.ts
+import { spawn } from "node:child_process";
+import {
+  mkdtemp,
+  rm as rm2,
+  writeFile
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import {
+  dirname as dirname2,
+  join as join3
+} from "node:path";
+var BASE_VARIABLES = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ"
+];
+var SANDBOX_RUNTIME = "@anthropic-ai/sandbox-runtime";
+var DEFAULT_MAX_OUTPUT_CHARACTERS = 64e3;
+var DEFAULT_KILL_GRACE_MS = 5e3;
+var SandboxedShell = class {
+  options;
+  ready;
+  constructor(options) {
+    this.options = options;
+  }
+  /**
+   * Runs the script in the checkout, in its own process group, and kills the group when it runs out of time.
+   *
+   * @throws {@link Error} when the sandbox runtime cannot be loaded or cannot start on this machine.
+   */
+  async run(request2) {
+    const runtime = await this.runtime();
+    const scratch = await mkdtemp(join3(
+      tmpdir(),
+      "boardwright-verify-"
+    ));
+    try {
+      const script = join3(
+        scratch,
+        "verify.sh"
+      );
+      await writeFile(
+        script,
+        request2.script,
+        { mode: 384 }
+      );
+      const wrapped = await runtime.wrapWithSandboxArgv(
+        `bash ${quoted(script)}`,
+        "bash",
+        { filesystem: this.filesystem([
+          request2.cwd,
+          scratch
+        ]) }
+      );
+      return await this.spawn({
+        argv: wrapped.argv,
+        cwd: request2.cwd,
+        timeoutMs: request2.timeoutMs,
+        environment: {
+          ...this.environmentFor(request2.passEnvironment),
+          ...this.addedBy(wrapped.env),
+          TMPDIR: scratch
+        }
+      });
+    } finally {
+      await rm2(
+        scratch,
+        {
+          recursive: true,
+          force: true
+        }
+      );
+    }
+  }
+  /** What stops a script from running here: the runtime itself, the platform and its tools (bubblewrap, socat, ripgrep). */
+  async missingDependencies() {
+    let runtime;
+    try {
+      runtime = await this.load();
+    } catch (error62) {
+      return [`${SANDBOX_RUNTIME} cannot be loaded: ${messageOf2(error62)}`];
+    }
+    if (!runtime.isSupportedPlatform()) {
+      return ["The sandbox runtime does not support this platform."];
+    }
+    return runtime.checkDependencies().errors;
+  }
+  runtime() {
+    this.ready ??= this.load().then(async (runtime) => {
+      await runtime.initialize({
+        network: {
+          allowedDomains: [...this.options.sandbox.allowedDomains],
+          deniedDomains: [],
+          // The started application listens on the local machine, and the check connects to it.
+          allowLocalBinding: true,
+          ...this.options.sandbox.allowUnixSockets === true ? { allowAllUnixSockets: true } : {}
+        },
+        filesystem: this.filesystem([])
+      });
+      return runtime;
+    });
+    this.ready.catch(() => {
+      this.ready = void 0;
+    });
+    return this.ready;
+  }
+  async load() {
+    if (this.options.loadRuntime !== void 0) {
+      return await this.options.loadRuntime();
+    }
+    const module = await import(SANDBOX_RUNTIME);
+    return module.SandboxManager;
+  }
+  filesystem(writable) {
+    const sshAgent = this.options.environment.SSH_AUTH_SOCK;
+    return {
+      denyRead: [
+        ...CREDENTIAL_PATHS,
+        ...this.options.sandbox.allowUnixSockets === true ? [
+          ...DANGEROUS_SOCKET_PATHS,
+          ...sshAgent === void 0 || sshAgent === "" ? [] : [dirname2(sshAgent)]
+        ] : []
+      ],
+      allowWrite: [...writable],
+      denyWrite: []
+    };
+  }
+  environmentFor(passEnvironment) {
+    const credentials = new Set(CREDENTIAL_ENV_VARS);
+    const names = [
+      ...BASE_VARIABLES,
+      ...passEnvironment
+    ].filter((name) => !credentials.has(name) && !name.startsWith("BOARDWRIGHT_"));
+    const picked = {};
+    for (const name of names) {
+      const value = this.options.environment[name];
+      if (value !== void 0) {
+        picked[name] = value;
+      }
+    }
+    return picked;
+  }
+  /** The variables the runtime added or changed: its proxy settings, not the runner's own environment. */
+  addedBy(wrapped) {
+    const added = {};
+    for (const [
+      name,
+      value
+    ] of Object.entries(wrapped)) {
+      if (value !== void 0 && this.options.environment[name] !== value) {
+        added[name] = value;
+      }
+    }
+    return added;
+  }
+  spawn(command2) {
+    const maxOutput = this.options.maxOutputCharacters ?? DEFAULT_MAX_OUTPUT_CHARACTERS;
+    const graceMs = this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
+    const [file2 = "bash"] = command2.argv;
+    return new Promise((resolve) => {
+      let output2 = "";
+      let isTimedOut = false;
+      const keep = (chunk) => {
+        output2 = `${output2}${chunk.toString("utf8")}`.slice(-maxOutput);
+      };
+      const child = spawn(
+        file2,
+        command2.argv.slice(1),
+        {
+          cwd: command2.cwd,
+          env: command2.environment,
+          // Its own process group, so a timeout ends everything the script started.
+          detached: true,
+          stdio: [
+            "ignore",
+            "pipe",
+            "pipe"
+          ]
+        }
+      );
+      child.stdout.on(
+        "data",
+        keep
+      );
+      child.stderr.on(
+        "data",
+        keep
+      );
+      const timer = setTimeout(
+        () => {
+          isTimedOut = true;
+          killGroup(
+            child.pid,
+            "SIGTERM"
+          );
+          setTimeout(
+            () => {
+              killGroup(
+                child.pid,
+                "SIGKILL"
+              );
+            },
+            graceMs
+          ).unref();
+        },
+        command2.timeoutMs
+      );
+      child.once(
+        "error",
+        (error62) => {
+          clearTimeout(timer);
+          resolve({
+            exitCode: void 0,
+            output: `${output2}
+${error62.message}`.trim(),
+            isTimedOut
+          });
+        }
+      );
+      child.once(
+        "close",
+        (code) => {
+          clearTimeout(timer);
+          resolve({
+            exitCode: isTimedOut || code === null ? void 0 : code,
+            output: output2,
+            isTimedOut
+          });
+        }
+      );
+    });
+  }
+};
+function killGroup(pid, signal) {
+  if (pid === void 0) {
+    return;
+  }
+  try {
+    process.kill(
+      -pid,
+      signal
+    );
+  } catch {
+  }
+}
+function quoted(path) {
+  return `'${path.replaceAll(
+    "'",
+    "'\\''"
+  )}'`;
+}
+function messageOf2(error62) {
+  return error62 instanceof Error ? error62.message : String(error62);
+}
+
 // packages/github/src/app-tokens.ts
 import { createSign } from "node:crypto";
 
@@ -30986,8 +31545,8 @@ function addQueryParameters(url2, parameters) {
   }).join("&");
 }
 var urlVariableRegex = /\{[^{}}]+\}/g;
-function removeNonChars(variableName) {
-  return variableName.replace(/(?:^\W+)|(?:(?<!\W)\W+$)/g, "").split(/,/);
+function removeNonChars(variableName2) {
+  return variableName2.replace(/(?:^\W+)|(?:(?<!\W)\W+$)/g, "").split(/,/);
 }
 function extractUrlVariableNames(url2) {
   const matches = url2.match(urlVariableRegex);
@@ -35256,6 +35815,8 @@ function summaryOf2(content) {
 var FEEDBACK_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      headRefOid
+      comments(last: 50) { nodes { body author { login } } }
       reviewThreads(first: 100) {
         nodes { id isResolved path line comments(last: 1) { nodes { body } } }
       }
@@ -35299,6 +35860,7 @@ var MERGE_FACTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       files(first: 100) { nodes { path } }
       reviewThreads(first: 100) { nodes { isResolved } }
       reviews(last: 50) { nodes { body author { login } commit { oid } } }
+      comments(last: 50) { nodes { body author { login } } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     }
   }
@@ -35404,6 +35966,17 @@ var GitHubRepoHost = class {
       }
     }
     return kept;
+  }
+  /** The pipeline's latest verify comment for the head commit, with its marker; `undefined` without one. */
+  async verifyOf(comments, headSha) {
+    const ours = await this.byPipeline(
+      comments,
+      (comment) => comment.author?.login
+    );
+    return ours.map((comment) => ({
+      marker: parseVerifyMarker(comment.body),
+      body: comment.body
+    })).filter((entry) => entry.marker?.headSha === headSha).at(-1);
   }
   /** The issue's title, body, label names and whether it is open. */
   async getIssue(ref) {
@@ -35592,7 +36165,12 @@ var GitHubRepoHost = class {
     );
     const pullRequest = data.repository?.pullRequest;
     const contexts = pullRequest?.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
+    const verify = pullRequest === void 0 || pullRequest === null ? void 0 : await this.verifyOf(
+      pullRequest.comments.nodes,
+      pullRequest.headRefOid
+    );
     return {
+      ...verify?.marker.result === "failed" ? { verifyFailure: verify.body } : {},
       threads: (pullRequest?.reviewThreads.nodes ?? []).filter((thread) => !thread.isResolved).map((thread) => ({
         id: thread.id,
         path: thread.path,
@@ -35646,6 +36224,10 @@ var GitHubRepoHost = class {
       mergeability: mergeabilityOf(pullRequest.mergeable),
       unresolvedThreads: pullRequest.reviewThreads.nodes.filter((thread) => !thread.isResolved).length,
       agentVerdict: verdicts.at(-1)?.verdict,
+      verifyResult: (await this.verifyOf(
+        pullRequest.comments.nodes,
+        headSha
+      ))?.marker.result,
       changedLines: pullRequest.additions + pullRequest.deletions,
       changedPaths: pullRequest.files.nodes.map((file2) => file2.path),
       isAutoMergeEnabled: pullRequest.autoMergeRequest !== null
@@ -35908,10 +36490,10 @@ async function sleep(ms, signal) {
 import {
   mkdir as mkdir2,
   readFile,
-  rm as rm2,
-  writeFile
+  rm as rm3,
+  writeFile as writeFile2
 } from "node:fs/promises";
-import { dirname as dirname2 } from "node:path";
+import { dirname as dirname3 } from "node:path";
 function isProcessAlive(pid) {
   try {
     process.kill(
@@ -35925,7 +36507,7 @@ function isProcessAlive(pid) {
 }
 async function acquireFileLock(path, pid = process.pid, isAlive = isProcessAlive) {
   await mkdir2(
-    dirname2(path),
+    dirname3(path),
     { recursive: true }
   );
   for (let attempt2 = 0; attempt2 < 2; attempt2 += 1) {
@@ -35933,7 +36515,7 @@ async function acquireFileLock(path, pid = process.pid, isAlive = isProcessAlive
       path,
       pid
     )) {
-      return () => rm2(
+      return () => rm3(
         path,
         { force: true }
       );
@@ -35945,7 +36527,7 @@ async function acquireFileLock(path, pid = process.pid, isAlive = isProcessAlive
     if (Number.isInteger(holder) && holder > 0 && isAlive(holder)) {
       return void 0;
     }
-    await rm2(
+    await rm3(
       path,
       { force: true }
     );
@@ -35954,7 +36536,7 @@ async function acquireFileLock(path, pid = process.pid, isAlive = isProcessAlive
 }
 async function create(path, pid) {
   try {
-    await writeFile(
+    await writeFile2(
       path,
       String(pid),
       { flag: "wx" }
@@ -35978,11 +36560,11 @@ import {
   readdir,
   readFile as readFile2
 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 var localFiles = {
   async exists(root, path) {
     try {
-      await access(join3(
+      await access(join4(
         root,
         path
       ));
@@ -35993,7 +36575,7 @@ var localFiles = {
   },
   async listNames(root, path) {
     try {
-      const names = await readdir(join3(
+      const names = await readdir(join4(
         root,
         path
       ));
@@ -36005,7 +36587,7 @@ var localFiles = {
   async readText(root, path) {
     try {
       return await readFile2(
-        join3(
+        join4(
           root,
           path
         ),
@@ -36376,8 +36958,8 @@ function describeBoardEntry(entry) {
   if (entry.result === void 0) {
     return plan;
   }
-  const outcome6 = entry.result.kind === "applied" ? "done" : `error: ${entry.result.message}`;
-  return `${plan} \u2192 ${outcome6}`;
+  const outcome7 = entry.result.kind === "applied" ? "done" : `error: ${entry.result.message}`;
+  return `${plan} \u2192 ${outcome7}`;
 }
 function describeBoardAction(action) {
   switch (action.kind) {
@@ -36923,7 +37505,7 @@ async function dispatch(argv, environment) {
     },
     strict: false
   });
-  const [command] = positionals;
+  const [command2] = positionals;
   const options = {
     configPath: typeof values.config === "string" ? values.config : DEFAULT_CONFIG_PATH,
     json: values.json === true
@@ -36932,7 +37514,7 @@ async function dispatch(argv, environment) {
     environment.stdout(environment.version);
     return EXIT.ok;
   }
-  if (values.help === true || command === void 0 || command === "help") {
+  if (values.help === true || command2 === void 0 || command2 === "help") {
     environment.stdout(USAGE);
     return EXIT.ok;
   }
@@ -36940,7 +37522,7 @@ async function dispatch(argv, environment) {
     environment,
     values["env-file"]
   );
-  switch (command) {
+  switch (command2) {
     case "doctor":
       return doctor(
         environment,
@@ -36977,7 +37559,7 @@ async function dispatch(argv, environment) {
         values
       );
     default:
-      throw new UsageError(`Unknown command "${command}".
+      throw new UsageError(`Unknown command "${command2}".
 
 ${USAGE}`);
   }
@@ -36987,12 +37569,13 @@ async function doctor(environment, options) {
     environment,
     options.configPath
   );
+  const token = tokenFrom(environment);
   const {
     board,
     repoHost
   } = environment.connect(
     config2,
-    tokenFrom(environment)
+    token
   );
   const app = appCredentials(environment);
   const report = await diagnose({
@@ -37002,10 +37585,17 @@ async function doctor(environment, options) {
     context: new RepositoryContextProvider(repositoryFiles(repoHost)),
     ...app === void 0 ? {} : { app: environment.inspectApp(app) }
   });
-  const sandbox = await checkSandbox(
-    environment,
-    config2
-  );
+  const sandbox = [
+    ...await checkSandbox(
+      environment,
+      config2
+    ),
+    ...await checkVerifySandbox(
+      environment,
+      config2,
+      token
+    )
+  ];
   const full = {
     checks: [
       ...report.checks,
@@ -37043,6 +37633,26 @@ async function checkSandbox(environment, config2) {
       subject: "agent sandbox",
       status: "fail",
       detail: `${missing.join(" and ")} not found: agent sessions will refuse to start. Install bubblewrap and socat (sudo apt install bubblewrap socat), or set provider.sandbox.enabled: false.`
+    }
+  ];
+}
+async function checkVerifySandbox(environment, config2, token) {
+  if (!config2.stages.some((stage2) => stage2.id === "verify")) {
+    return [];
+  }
+  const missing = await environment.connectAgents(
+    config2,
+    token
+  ).shell.missingDependencies();
+  return [
+    missing.length === 0 ? {
+      subject: "verify sandbox",
+      status: "ok",
+      detail: "The sandbox runtime and its tools are available."
+    } : {
+      subject: "verify sandbox",
+      status: "fail",
+      detail: `The verify stage cannot run its commands: ${missing.join("; ")}.`
     }
   ];
 }
@@ -37238,7 +37848,11 @@ function dryRunAdapters() {
       push: unavailable,
       dispose: unavailable
     },
-    agent: { run: unavailable }
+    agent: { run: unavailable },
+    shell: {
+      run: unavailable,
+      missingDependencies: () => Promise.resolve([])
+    }
   };
 }
 function dryRunMerger() {
@@ -37331,8 +37945,8 @@ function hasCode(error62, code) {
   return error62 instanceof Error && "code" in error62 && error62.code === code;
 }
 function cacheDirectory() {
-  return process.env.BOARDWRIGHT_CACHE_DIR ?? join4(
-    process.env.XDG_CACHE_HOME ?? join4(
+  return process.env.BOARDWRIGHT_CACHE_DIR ?? join5(
+    process.env.XDG_CACHE_HOME ?? join5(
       homedir(),
       ".cache"
     ),
@@ -37346,7 +37960,7 @@ async function onPath(name) {
     }
     try {
       await access2(
-        join4(
+        join5(
           directory,
           name
         ),
@@ -37409,7 +38023,7 @@ process.exitCode = await runProgram(
       }
       throw error62;
     }),
-    createFile: (path, text) => writeFile2(
+    createFile: (path, text) => writeFile3(
       path,
       text,
       { flag: "wx" }
@@ -37451,7 +38065,7 @@ process.exitCode = await runProgram(
     },
     shutdownSignal: () => shutdown.signal,
     sleep,
-    acquireLock: (name) => acquireFileLock(join4(
+    acquireLock: (name) => acquireFileLock(join5(
       cacheDirectory(),
       "locks",
       `${name}.lock`
@@ -37468,7 +38082,11 @@ process.exitCode = await runProgram(
         token,
         author: config2.git.author
       }),
-      agent: new ClaudeAgentProvider({ sandbox: config2.provider.sandbox })
+      agent: new ClaudeAgentProvider({ sandbox: config2.provider.sandbox }),
+      shell: new SandboxedShell({
+        sandbox: config2.provider.sandbox,
+        environment: process.env
+      })
     })
   }
 );

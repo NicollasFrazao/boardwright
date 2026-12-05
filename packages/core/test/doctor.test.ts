@@ -53,6 +53,27 @@ describe('diagnose', () => {
     ]);
   });
 
+  it('checks the Status a verify stage reads and no playbook for it, since it runs no agent', async () => {
+    const world = scenario(baseConfig({
+      stages: [
+        {
+          id: 'verify',
+          when: { status: 'Testing' },
+          run: 'make e2e',
+        },
+      ],
+    }));
+
+    const report = await run(world);
+
+    expect(lines(
+      report.checks,
+      'fail',
+    ).join('\n')).toContain('Testing');
+
+    expect(report.checks.some((check) => check.subject.endsWith(' verify'))).toBe(false);
+  });
+
   it('checks the playbook of every agent the stage can pick, labels included', async () => {
     const world = scenario();
 

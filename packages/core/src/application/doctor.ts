@@ -1,5 +1,6 @@
 import type {
   PipelineConfig,
+  AgentStageConfig,
   StageConfig,
 } from './config.ts';
 import type {
@@ -303,14 +304,14 @@ async function checkMergeLabels(
   return checks;
 }
 
-function runsAnAgent(stage: StageConfig): boolean {
-  return stage.id !== 'merge' || stage.mode === 'agent';
+function runsAnAgent(stage: StageConfig): stage is AgentStageConfig {
+  return stage.id !== 'verify' && (stage.id !== 'merge' || stage.mode === 'agent');
 }
 
 async function checkContext(
   dependencies: DoctorDependencies,
   repository: string,
-  stage: StageConfig,
+  stage: AgentStageConfig,
 ): Promise<DoctorCheck[]> {
   const subject = `${repository} ${stage.id}`;
 
@@ -378,6 +379,7 @@ function statusesOf(stage: StageConfig): string[] {
       ];
     case 'review':
     case 'address-feedback':
+    case 'verify':
     case 'merge':
       return [stage.when.status];
   }

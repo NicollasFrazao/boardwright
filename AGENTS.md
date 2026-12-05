@@ -69,10 +69,11 @@ develops others:
 - `packages/github/` — the GitHub adapters: the Projects v2 board and the repository host
 - `packages/runner/` — the CLI (`doctor`, `once`, `run`, `init`) and the GitHub Action's entry (`action.ts`)
 - `action.yml`, `dist/` — the GitHub Action and its committed build (`npm run build:action`)
-- `examples/` — example configs (minimal, full pipeline, agentic merge), each checked against the schema by a test
+- `examples/` — example configs (minimal, full pipeline, agentic merge, verify), each checked against the schema by a test
 - `packages/testing/` — fakes of every port and the GitHub API replay, for tests only
 - `packages/git/` — the git workspaces: a cached clone per repository, a worktree per run
 - `packages/agent-claude/` — the Claude provider on the Claude Agent SDK
+- `packages/shell/` — the verify stage's sandboxed shell, on Anthropic's sandbox runtime
 - `eslint-rules/` — local readability rules, with RuleTester tests
 - `scripts/` — `check-context-surfaces.mjs` (export and check of the agent surfaces) and `build-action.mjs` (the Action's `dist/`)
 - `.context/` — this knowledge base

@@ -25,10 +25,7 @@ import {
   type PipelineConfig,
   type StageConfig,
 } from './config.ts';
-import type {
-  ImplementStageDependencies,
-  StageOutcome,
-} from './implement-stage.ts';
+import type { StageOutcome } from './implement-stage.ts';
 import type {
   BoardItem,
   BoardPort,
@@ -42,9 +39,10 @@ import {
   handlerFor,
   type StageHandler,
 } from './stages.ts';
+import type { VerifyStageDependencies } from './verify-stage.ts';
 
 /** Everything one tick touches. */
-export interface TickDependencies extends ImplementStageDependencies {
+export interface TickDependencies extends VerifyStageDependencies {
   readonly config: PipelineConfig;
   readonly merger: MergerPort;
   readonly board: BoardPort;
@@ -63,6 +61,7 @@ export type SkipReason =
   | 'no-feedback'
   | 'merge-waiting'
   | 'merge-not-opted-in'
+  | 'verify-waiting'
   | 'in-flight'
   | 'up-to-date'
   | 'gave-up'

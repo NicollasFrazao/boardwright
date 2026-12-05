@@ -10,7 +10,12 @@ import type {
   Options,
   SDKMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentRequest } from '@boardwright/core';
+import {
+  CREDENTIAL_ENV_VARS,
+  CREDENTIAL_PATHS,
+  DANGEROUS_SOCKET_PATHS,
+  type AgentRequest,
+} from '@boardwright/core';
 import {
   afterEach,
   beforeEach,
@@ -20,9 +25,6 @@ import {
 } from 'vitest';
 import {
   ClaudeAgentProvider,
-  CREDENTIAL_ENV_VARS,
-  CREDENTIAL_PATHS,
-  DANGEROUS_SOCKET_PATHS,
   guardTools,
   PLAN_REPORT_SCHEMA,
   REPORT_SCHEMA,

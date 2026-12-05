@@ -136,7 +136,7 @@ commit messages, PR and issue text.
   (`Closes #12`). Anything else does not link.
 - Commits follow **Conventional Commits** (`type(scope): description`), checked by commitlint in the
   `commit-msg` hook and, for every commit of a pull request, in CI. Scopes are package names (`core`,
-  `github`, `agent-claude`, `runner`, `action`) or `context`, `ci`, `deps`.
+  `github`, `git`, `shell`, `agent-claude`, `runner`, `action`) or `context`, `ci`, `deps`.
 - **The commit type is the version.** `feat` → minor; `fix`, `perf`, `refactor` → patch; a `!` after
   the type or a `BREAKING CHANGE:` footer → major; `docs`, `test`, `build`, `ci`, `chore`, `style` →
   no release.
