@@ -209,7 +209,7 @@ hygiene.
 
 ### Stages
 
-Every stage takes `maxTurns`, `timeoutMinutes` and `maxAttempts`, overriding the guard rails for that
+Every agent stage takes `maxTurns`, `timeoutMinutes` and `maxAttempts`, overriding the guard rails for that
 stage, and a `context` that chooses the playbook from the repository's
 [dotcontext](https://github.com/vinilana/dotcontext) base: `phase` (PREVC: `P`, `R`, `E`, `V`, `C`),
 `agent` (the playbook) and `agentByLabel` (a playbook per issue label).
@@ -220,6 +220,7 @@ stage, and a `context` that chooses the playbook from the repository's
 | `implement` | `when: Ready`, `claim: In Progress`, `done: In review`, `blocked: Todo` | `E`, `feature-developer`, `bug: bug-fixer` |
 | `review` | `when: In review` | `R`, `code-reviewer` |
 | `address-feedback` | `when: In review` | `E`, `feature-developer`, `bug: bug-fixer` |
+| `verify` | `when: In review` | none: it runs commands, not an agent |
 | `merge` | `when: In review` | `V`, `security-auditor` (the gatekeeper of `mode: agent`) |
 
 A status is written as `when: { status: Ready }`. The Status options must already exist on the board:
@@ -230,6 +231,35 @@ a change request, so a ruleset that requires approving reviews can pass without 
 GitHub App (`BOARDWRIGHT_APP_ID` and its key, [ADR 0005](.context/docs/adr/0005-github-app-as-the-pipeline-identity.md)):
 the App submits the reviews, because GitHub does not let the author of a pull request approve it. An
 agent's approval then stands in for a person's review, so turning it on is a trust decision.
+
+### The verify stage
+
+Off unless the config lists it. When the pipeline's review approved the head of a pull request, it checks
+that head out on the runner's machine, starts the application, runs a check against it and posts the result
+on the pull request: the exit code of `run`, with the end of the output. A head is verified once; a failure
+goes back to the agent as feedback, and `require.verify` on the merge stage holds the merge until the head
+passes. The commands come only from the config, and run in Anthropic's sandbox runtime: the credential
+files and variables are out of reach, only the checkout is writable, and the network is
+`provider.sandbox.allowedDomains` plus the local machine, so Docker is not available to them
+([ADR 0006](.context/docs/adr/0006-verify-stage-runs-commands-in-a-sandbox.md)). It runs on the local
+runner, which needs bubblewrap, socat and ripgrep on Linux; `doctor` says what is missing.
+
+```yaml
+  - id: verify
+    start: php artisan serve --port=8000   # optional: runs in the background while `run` runs
+    waitForPort: 8000                      # optional: wait until the application accepts connections
+    readyTimeoutSeconds: 120
+    run: make e2e                          # the check: exit 0 passes, anything else fails
+    stop: php artisan cache:clear          # optional: runs after `run`, whatever happened
+    passEnvironment: [DB_SOCKET]           # variables of the runner the commands see; never a credential
+    timeoutMinutes: 20
+  - id: merge
+    require:
+      verify: true                         # merge only a head that passed verify
+```
+
+The check decides alone, so make it repeatable: install from the lockfile, build the database and the data
+it needs from scratch, and depend on no outside service.
 
 ### The merge stage
 
@@ -265,6 +295,8 @@ are set.
   address feedback over two repositories; a person merges.
 - [`examples/agentic-merge.config.yml`](examples/agentic-merge.config.yml) — implement, review, address
   feedback and the merge stage with a gatekeeper; the review approves as the pipeline's GitHub App.
+- [`examples/verify.config.yml`](examples/verify.config.yml) — the verify stage starting a Laravel
+  application and running its smoke tests, with the merge waiting for a pass.
 
 ## Safety model
 
@@ -281,6 +313,10 @@ An agent can do no more than its stage allows:
 - **How long it can run:** turn, time and attempt limits per stage.
 - **What it can merge:** nothing, unless the merge stage is configured; then only what the deterministic
   policy allows, through the ruleset.
+
+The verify stage runs the pull request's code only through the config's commands, in a sandbox without
+the credentials, with writes limited to the checkout and the network to the allowed hosts and the local
+machine.
 
 The monitoring screen (`serve`) only reads: it listens on `127.0.0.1`, answers only `GET` for its own
 address (so a web page that rebinds its domain to your machine cannot read it), and never puts a token
