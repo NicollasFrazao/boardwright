@@ -555,7 +555,13 @@ async function run(
       intervalMs: options.intervalSeconds * MS_PER_SECOND,
       maxBackoffMs: MAX_BACKOFF_MS,
       signal: environment.shutdownSignal(),
-      tick: () => tick(dependencies),
+      tick: (pausedUntil) => tick(
+        dependencies,
+        {
+          dryRun: false,
+          ...pausedUntil === undefined ? {} : { pausedUntil },
+        },
+      ),
       sleep: (
         ms,
         signal,

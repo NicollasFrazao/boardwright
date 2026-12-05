@@ -19,7 +19,11 @@ export type RunDecision =
     readonly attempts: number;
   }
   | { readonly kind: 'given-up' }
-  | { readonly kind: 'awaiting-person' };
+  | { readonly kind: 'awaiting-person' }
+  | {
+    readonly kind: 'paused';
+    readonly until: Date;
+  };
 
 /** The limits a decision respects. */
 export interface RunLimits {
@@ -52,6 +56,12 @@ interface RunSummary {
 
   /** When the run ended blocked or denied, which asks for a person; `undefined` for any other outcome. */
   readonly needsPersonSince: Date | undefined;
+
+  /** Whether the provider refused the run for a usage limit, which does not count as an attempt. */
+  readonly wasPaused: boolean;
+
+  /** For a paused run, when the provider takes runs again; `undefined` when the marker does not say. */
+  readonly pausedUntil: Date | undefined;
 }
 
 /**
@@ -61,7 +71,8 @@ interface RunSummary {
  * The attempt count is the highest attempt ever started, so a run that died without an outcome still
  * counts once it is stale. Giving up is final: only a person changes the config or the markers. A run that
  * ended blocked or denied, in a stage that leaves the card where it starts from, waits for a person to add
- * the trigger label again instead of being retried on the next tick.
+ * the trigger label again instead of being retried on the next tick. A run the provider refused for a
+ * usage limit (`paused`) waits until the marker's time and then starts the same attempt again (ADR 0008).
  */
 export function decideRun(
   markers: readonly RecordedMarker[],
@@ -90,6 +101,18 @@ export function decideRun(
       kind: 'in-flight',
       runId: latest.runId,
     };
+  }
+
+  if (latest.wasPaused) {
+    return latest.pausedUntil !== undefined && facts.now.getTime() < latest.pausedUntil.getTime()
+      ? {
+          kind: 'paused',
+          until: latest.pausedUntil,
+        }
+      : {
+          kind: 'start',
+          attempt: latest.attempt,
+        };
   }
 
   if (isAwaitingPerson(
@@ -127,14 +150,16 @@ export function decideRun(
  *
  * @remarks
  * Two runners can both write a `started` marker before either reads the other's. Re-reading the
- * markers after writing and keeping only the earliest claim makes exactly one of them go on.
+ * markers after writing and keeping only the earliest claim makes exactly one of them go on. A paused run
+ * gave its attempt back, so its claim no longer counts.
  */
 export function isClaimWinner(
   markers: readonly RecordedMarker[],
   runId: string,
   attempt: number,
 ): boolean {
-  const firstClaim = markers.find((marker) => marker.event === 'started' && marker.attempt === attempt);
+  const paused = pausedRunIds(markers);
+  const firstClaim = markers.find((marker) => marker.event === 'started' && marker.attempt === attempt && !paused.has(marker.runId));
 
   return firstClaim?.runId === runId;
 }
@@ -161,14 +186,25 @@ function isInFlight(
   return !run.hasOutcome && now.getTime() - run.startedAt.getTime() < staleAfterMs;
 }
 
+function pausedRunIds(markers: readonly RecordedMarker[]): Set<string> {
+  return new Set(markers.filter((marker) => marker.event === 'paused').map((marker) => marker.runId));
+}
+
+/**
+ * The run of the highest attempt. A paused run gives its attempt back, so a later claim of the same attempt
+ * replaces it; between two live claims of one attempt, the earliest is the one that won.
+ */
 function latestRun(markers: readonly RecordedMarker[]): RunSummary | undefined {
+  const paused = pausedRunIds(markers);
   let latest: RecordedMarker | undefined;
 
   for (const marker of markers) {
     if (
       marker.event === 'started'
       && (latest === undefined
-      || marker.attempt > latest.attempt)
+      || marker.attempt > latest.attempt
+      || (marker.attempt === latest.attempt
+      && paused.has(latest.runId)))
     ) {
       latest = marker;
     }
@@ -188,5 +224,7 @@ function latestRun(markers: readonly RecordedMarker[]): RunSummary | undefined {
     hasOutcome: outcomes.length > 0,
     hasSucceeded: outcomes.some((marker) => marker.event === 'succeeded'),
     needsPersonSince: outcomes.find((marker) => marker.event === 'blocked' || marker.event === 'denied')?.recordedAt,
+    wasPaused: paused.has(runId),
+    pausedUntil: outcomes.find((marker) => marker.event === 'paused')?.until,
   };
 }

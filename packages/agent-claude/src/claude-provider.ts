@@ -258,6 +258,8 @@ export class ClaudeAgentProvider implements AgentProvider {
       request.timeoutMs,
     );
 
+    let refusal: UsageLimit | undefined;
+
     try {
       let result: SDKResultMessage | undefined;
 
@@ -271,9 +273,18 @@ export class ClaudeAgentProvider implements AgentProvider {
         if (message.type === 'result') {
           result = message;
         }
+
+        refusal = usageLimitIn(message) ?? refusal;
       }
 
-      return abort.signal.aborted ? timedOut(request) : toAgentResult(
+      if (abort.signal.aborted) {
+        return timedOut(request);
+      }
+
+      return refusal !== undefined && !hasSucceeded(result) ? paused(
+        refusal,
+        resultText(result),
+      ) : toAgentResult(
         result,
         request.task,
         (finalText) => this.diagnostics?.(`The agent's final text ended with:\n${finalText.slice(-FINAL_TEXT_TAIL_CHARACTERS)}`),
@@ -281,7 +292,16 @@ export class ClaudeAgentProvider implements AgentProvider {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
 
-      return abort.signal.aborted ? timedOut(request) : failed(`The agent session failed: ${message}`);
+      if (abort.signal.aborted) {
+        return timedOut(request);
+      }
+
+      const limit = refusal ?? (USAGE_LIMIT_TEXT.test(message) ? { resetsAt: undefined } : undefined);
+
+      return limit === undefined ? failed(`The agent session failed: ${message}`) : paused(
+        limit,
+        message,
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -733,6 +753,60 @@ function mismatchedPaths(error: z.ZodError): string {
     0,
     MAX_REPORTED_PATHS,
   ).join(', ');
+}
+
+/** A refusal of the provider for a usage limit, with the reset time when it gave one. */
+interface UsageLimit {
+  readonly resetsAt: Date | undefined;
+}
+
+/**
+ * The words Claude Code ends a session with when the subscription is out of usage. A fallback only: the
+ * session's `rate_limit_event` and the assistant message's `error` say it without parsing text.
+ */
+const USAGE_LIMIT_TEXT = /you['’]ve (?:hit|reached) your .*limit|out of usage credits/iu;
+
+const MS_PER_SECOND = 1000;
+
+/** The usage limit a session message reports, if it is one: a rejected rate limit or a rate-limited reply. */
+function usageLimitIn(message: SDKMessage): UsageLimit | undefined {
+  if (
+    message.type === 'rate_limit_event'
+    && message.rate_limit_info.status === 'rejected'
+  ) {
+    const resetsAt = message.rate_limit_info.resetsAt;
+
+    return { resetsAt: resetsAt === undefined ? undefined : new Date(resetsAt * MS_PER_SECOND) };
+  }
+
+  if (
+    message.type === 'assistant'
+    && message.error === 'rate_limit'
+  ) {
+    return { resetsAt: undefined };
+  }
+
+  return undefined;
+}
+
+/** A session can see a rejected limit and still finish, on overage; only one that did not finish paused. */
+function hasSucceeded(result: SDKResultMessage | undefined): boolean {
+  return result?.subtype === 'success' && !result.is_error;
+}
+
+function resultText(result: SDKResultMessage | undefined): string {
+  return result?.subtype === 'success' ? result.result : 'The session ended without a result.';
+}
+
+function paused(
+  limit: UsageLimit,
+  detail: string,
+): AgentResult {
+  return {
+    ...failed(`The provider refused the session for a usage limit: ${detail}`),
+    status: 'paused',
+    ...limit.resetsAt === undefined ? {} : { resumeAt: limit.resetsAt },
+  };
 }
 
 function timedOut(request: AgentRequest): AgentResult {

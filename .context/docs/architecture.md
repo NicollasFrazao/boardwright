@@ -82,7 +82,9 @@ doing the work twice:
    next attempt; `blocked` (the agent asked a question) or `denied` (a denied path) → `blocked`, for a
    person. When `blocked` is the stage's own `when` Status (a board without a separate column), the card
    does not move, so `decideRun` returns `awaiting-person` until a person adds the trigger label again
-   after the run's end (`LabelActor.labelledAt`); the tick skips the item meanwhile.
+   after the run's end (`LabelActor.labelledAt`); the tick skips the item meanwhile. `paused` → back to
+   `when`, not counted as an attempt; until the provider's reset time, no stage starts an agent session
+   (`provider-paused`), and the same attempt starts again after it (ADR 0008).
 
 At most `concurrency` runs start per tick; the rest are reported as `deferred`. An error on one item is
 reported for that item and the tick goes on. `tick(dependencies, { dryRun: true })` plans without
@@ -94,7 +96,9 @@ There is no database ([ADR 0001](./adr/0001-github-as-the-state-store.md)). The 
 says where it is; a hidden marker comment on the issue
 (`<!-- boardwright:run v=1 stage=implement run=<id> attempt=<n> event=<event> -->`, `domain/run-marker.ts`)
 records each run's start and outcome, so the next tick knows which run owns the item and how many
-attempts were made. Events: `started`, `succeeded`, `failed`, `blocked`, `denied`, `gave-up`. A run
+attempts were made. Events: `started`, `succeeded`, `failed`, `blocked`, `denied`, `paused`, `gave-up`.
+`paused` (the provider refused the session for a usage limit) carries `until=<time>` and gives its
+attempt back ([ADR 0008](./adr/0008-a-usage-limit-pauses-the-run-instead-of-failing-it.md)). A run
 without an outcome after its timeout plus a 5-minute grace is presumed dead and counts as an attempt.
 After the last attempt the pipeline writes `gave-up` and leaves the issue to a person; deleting that
 comment lets it try again.

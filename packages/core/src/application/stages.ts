@@ -333,7 +333,10 @@ interface MovingStage {
   readonly blocked: { readonly status: string };
 }
 
-/** Where a card-moving stage (implement, refine) sends a card: forward on success, back on failure, to a person otherwise. */
+/**
+ * Where a card-moving stage (implement, refine) sends a card: forward on success, back on a failure or a
+ * pause of the provider, to a person otherwise.
+ */
 function movingStatusAfter(
   stage: MovingStage,
   event: RunOutcomeEvent,
@@ -342,6 +345,7 @@ function movingStatusAfter(
     case 'succeeded':
       return stage.done.status;
     case 'failed':
+    case 'paused':
       return stage.when.status;
     case 'blocked':
     case 'denied':

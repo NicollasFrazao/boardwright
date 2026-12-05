@@ -14,6 +14,7 @@ const issue = {
 describe('formatTick', () => {
   it('describes every kind of action in one line each', () => {
     const report: TickReport = {
+      pausedUntil: undefined,
       board: [],
       entries: [
         {
@@ -72,6 +73,7 @@ describe('formatTick', () => {
     });
 
     const report: TickReport = {
+      pausedUntil: undefined,
       board: [],
       entries: [
         entry({
@@ -106,6 +108,7 @@ describe('formatTick', () => {
 
   it('puts board hygiene first, with its result', () => {
     const report: TickReport = {
+      pausedUntil: undefined,
       board: [
         {
           action: {
@@ -175,6 +178,7 @@ describe('formatTick: items outside the allowlist', () => {
 
   it('sums them up in one line, each item once whatever the stages, after what was planned', () => {
     const report: TickReport = {
+      pausedUntil: undefined,
       board: [],
       entries: [
         outside(
@@ -213,9 +217,32 @@ describe('formatTick: items outside the allowlist', () => {
     ]);
   });
 
+  it('says until when the provider is paused, after the summaries', () => {
+    expect(formatTick(
+      {
+        pausedUntil: new Date('2026-11-24T17:00:00Z'),
+        board: [],
+        entries: [
+          outside(
+            'refine',
+            3,
+          ),
+        ],
+      },
+      false,
+    ).split('\n')).toEqual([
+      'Nothing to do: no item is in a Status a stage starts from.',
+      'Left alone: 1 item of repositories outside the allowlist.',
+      'The agent\'s provider is paused for a usage limit until 2026-11-24T17:00:00.000Z: no agent session starts before then.',
+      '',
+      'Done.',
+    ]);
+  });
+
   it('still says there is nothing to do when they are all there is', () => {
     expect(formatTick(
       {
+        pausedUntil: undefined,
         board: [],
         entries: [
           outside(
@@ -256,6 +283,7 @@ describe('formatTick: items waiting for the trigger label', () => {
 
     expect(formatTick(
       {
+        pausedUntil: undefined,
         board: [],
         entries: [
           skip(

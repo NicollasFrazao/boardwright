@@ -258,6 +258,7 @@ describe('pipelineStatus', () => {
         failed: 1,
         blocked: 0,
         denied: 0,
+        paused: 0,
         gaveUp: 0,
       },
       waitingForTrigger: 1,

@@ -373,6 +373,11 @@ export function parsePipelineConfig(input: unknown): PipelineConfig {
   return result.data;
 }
 
+/** Whether a stage starts an agent session: every stage but verify, and merge only in `agent` mode. */
+export function runsAnAgent(stage: StageConfig): stage is AgentStageConfig {
+  return stage.id !== 'verify' && (stage.id !== 'merge' || stage.mode === 'agent');
+}
+
 /** The limits of a stage, falling back to the global guard rails. */
 export function stageLimits(
   config: PipelineConfig,

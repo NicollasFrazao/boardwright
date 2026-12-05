@@ -899,3 +899,101 @@ describe('ClaudeAgentProvider: a report it cannot read', () => {
     expect(diagnostics).toEqual([]);
   });
 });
+
+describe('ClaudeAgentProvider: a usage limit', () => {
+  const resetsAt = 1_764_950_400;
+
+  function rejected(): SDKMessage {
+    return {
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        status: 'rejected',
+        resetsAt,
+        rateLimitType: 'five_hour',
+      },
+    } as unknown as SDKMessage;
+  }
+
+  /** A query that yields the messages and then ends with the error Claude Code throws for an error result. */
+  function failingAfter(
+    messages: SDKMessage[],
+    error: Error,
+  ): QueryFunction {
+    return async function* fakeQuery() {
+      await Promise.resolve();
+      yield* messages;
+
+      throw error;
+    };
+  }
+
+  const limitError = new Error('Claude Code returned an error result: You\'ve hit your 5-hour limit · resets 1:20pm (America/Sao_Paulo)');
+
+  it('pauses with the reset time of the rejected rate limit, instead of failing', async () => {
+    const outcome = await new ClaudeAgentProvider({
+      query: failingAfter(
+        [rejected()],
+        limitError,
+      ),
+      environment: {},
+    }).run(request());
+
+    expect(outcome.status).toBe('paused');
+    expect(outcome.resumeAt).toEqual(new Date(resetsAt * 1000));
+    expect(outcome.summary).toBe(`The provider refused the session for a usage limit: ${limitError.message}`);
+  });
+
+  it('pauses without a reset time when only the error text says it', async () => {
+    const outcome = await new ClaudeAgentProvider({
+      query: failingAfter(
+        [],
+        limitError,
+      ),
+      environment: {},
+    }).run(request());
+
+    expect(outcome.status).toBe('paused');
+    expect(outcome.resumeAt).toBeUndefined();
+  });
+
+  it('pauses when the reply was rate limited and the session ended with an error result', async () => {
+    const outcome = await new ClaudeAgentProvider({
+      query: replying([
+        {
+          type: 'assistant',
+          error: 'rate_limit',
+        } as unknown as SDKMessage,
+        result({
+          subtype: 'error_during_execution',
+          is_error: true,
+        }),
+      ]).query,
+      environment: {},
+    }).run(request());
+
+    expect(outcome.status).toBe('paused');
+    expect(outcome.summary).toBe('The provider refused the session for a usage limit: The session ended without a result.');
+  });
+
+  it('keeps the result of a session that finished in spite of a rejected limit', async () => {
+    const outcome = await new ClaudeAgentProvider({
+      query: replying([
+        rejected(),
+        result({
+          is_error: false,
+          result: 'Done.',
+          structured_output: {
+            status: 'completed',
+            summary: 'Added the feature.',
+            pullRequestTitle: 'feat(app): add the feature',
+            pullRequestBody: 'Adds it.',
+          },
+        }),
+      ]).query,
+      environment: {},
+    }).run(request());
+
+    expect(outcome.status).toBe('completed');
+    expect(outcome.resumeAt).toBeUndefined();
+  });
+});

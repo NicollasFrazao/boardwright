@@ -267,9 +267,15 @@ export interface AppInstallationsPort {
 
 /** How an agent session ended. */
 export interface AgentResult {
-  /** `blocked` means the agent stopped to ask a person something, as the prompt tells it to. */
-  readonly status: 'completed' | 'blocked' | 'failed';
+  /**
+   * `blocked` means the agent stopped to ask a person something, as the prompt tells it to. `paused` means
+   * the provider refused the run for a usage limit: nothing about the work went wrong (ADR 0008).
+   */
+  readonly status: 'completed' | 'blocked' | 'failed' | 'paused';
   readonly summary: string;
+
+  /** For a `paused` run, when the provider takes runs again, if it said. */
+  readonly resumeAt?: Date;
   readonly pullRequest: {
     readonly title: string;
     readonly body: string;

@@ -7513,6 +7513,15 @@ function decideRun(markers, facts, limits) {
       runId: latest.runId
     };
   }
+  if (latest.wasPaused) {
+    return latest.pausedUntil !== void 0 && facts.now.getTime() < latest.pausedUntil.getTime() ? {
+      kind: "paused",
+      until: latest.pausedUntil
+    } : {
+      kind: "start",
+      attempt: latest.attempt
+    };
+  }
   if (isAwaitingPerson(
     latest,
     facts.personSignal
@@ -7537,7 +7546,8 @@ function decideRun(markers, facts, limits) {
   };
 }
 function isClaimWinner(markers, runId, attempt2) {
-  const firstClaim = markers.find((marker) => marker.event === "started" && marker.attempt === attempt2);
+  const paused2 = pausedRunIds(markers);
+  const firstClaim = markers.find((marker) => marker.event === "started" && marker.attempt === attempt2 && !paused2.has(marker.runId));
   return firstClaim?.runId === runId;
 }
 function isAwaitingPerson(run3, signal) {
@@ -7549,10 +7559,14 @@ function isAwaitingPerson(run3, signal) {
 function isInFlight(run3, now, staleAfterMs) {
   return !run3.hasOutcome && now.getTime() - run3.startedAt.getTime() < staleAfterMs;
 }
+function pausedRunIds(markers) {
+  return new Set(markers.filter((marker) => marker.event === "paused").map((marker) => marker.runId));
+}
 function latestRun(markers) {
+  const paused2 = pausedRunIds(markers);
   let latest;
   for (const marker of markers) {
-    if (marker.event === "started" && (latest === void 0 || marker.attempt > latest.attempt)) {
+    if (marker.event === "started" && (latest === void 0 || marker.attempt > latest.attempt || marker.attempt === latest.attempt && paused2.has(latest.runId))) {
       latest = marker;
     }
   }
@@ -7567,37 +7581,43 @@ function latestRun(markers) {
     startedAt: latest.recordedAt,
     hasOutcome: outcomes.length > 0,
     hasSucceeded: outcomes.some((marker) => marker.event === "succeeded"),
-    needsPersonSince: outcomes.find((marker) => marker.event === "blocked" || marker.event === "denied")?.recordedAt
+    needsPersonSince: outcomes.find((marker) => marker.event === "blocked" || marker.event === "denied")?.recordedAt,
+    wasPaused: paused2.has(runId),
+    pausedUntil: outcomes.find((marker) => marker.event === "paused")?.until
   };
 }
 
 // packages/core/src/domain/run-marker.ts
 var MARKER_VERSION = 1;
-var MARKER_PATTERN = /<!-- boardwright:run v=(?<version>\d+) stage=(?<stage>[a-z-]+) run=(?<runId>[\w-]+) attempt=(?<attempt>\d+) event=(?<event>[a-z-]+) -->/u;
+var MARKER_PATTERN = /<!-- boardwright:run v=(?<version>\d+) stage=(?<stage>[a-z-]+) run=(?<runId>[\w-]+) attempt=(?<attempt>\d+) event=(?<event>[a-z-]+)(?: until=(?<until>[\dTZ:.-]+))? -->/u;
 var RUN_EVENTS = /* @__PURE__ */ new Set([
   "started",
   "succeeded",
   "failed",
   "blocked",
   "denied",
+  "paused",
   "gave-up"
 ]);
 function isRunEvent(value) {
   return RUN_EVENTS.has(value);
 }
 function formatMarker(marker) {
-  return `<!-- boardwright:run v=${MARKER_VERSION} stage=${marker.stage} run=${marker.runId} attempt=${marker.attempt} event=${marker.event} -->`;
+  const until = marker.until === void 0 ? "" : ` until=${marker.until.toISOString()}`;
+  return `<!-- boardwright:run v=${MARKER_VERSION} stage=${marker.stage} run=${marker.runId} attempt=${marker.attempt} event=${marker.event}${until} -->`;
 }
 function parseMarker(body) {
   const groups = MARKER_PATTERN.exec(body)?.groups;
   if (groups?.version !== String(MARKER_VERSION) || groups.stage === void 0 || groups.runId === void 0 || groups.attempt === void 0 || groups.event === void 0 || !isRunEvent(groups.event)) {
     return void 0;
   }
+  const until = groups.until === void 0 ? void 0 : new Date(groups.until);
   return {
     stage: groups.stage,
     runId: groups.runId,
     attempt: Number(groups.attempt),
-    event: groups.event
+    event: groups.event,
+    ...until !== void 0 && !Number.isNaN(until.getTime()) ? { until } : {}
   };
 }
 function readMarkers(comments, stage2) {
@@ -27621,6 +27641,9 @@ function parsePipelineConfig(input2) {
   }
   return result.data;
 }
+function runsAnAgent(stage2) {
+  return stage2.id !== "verify" && (stage2.id !== "merge" || stage2.mode === "agent");
+}
 function stageLimits(config2, stageConfig) {
   const timeoutMinutes = stageConfig.timeoutMinutes ?? config2.guardRails.timeoutMinutes;
   return {
@@ -29522,6 +29545,7 @@ function movingStatusAfter(stage2, event) {
     case "succeeded":
       return stage2.done.status;
     case "failed":
+    case "paused":
       return stage2.when.status;
     case "blocked":
     case "denied":
@@ -29530,6 +29554,7 @@ function movingStatusAfter(stage2, event) {
 }
 
 // packages/core/src/application/tick.ts
+var DEFAULT_PAUSE_MS = 9e5;
 async function tick(dependencies, options = { dryRun: false }) {
   const listed = await dependencies.board.listItems();
   const hygiene = await tidyBoard(
@@ -29539,31 +29564,67 @@ async function tick(dependencies, options = { dryRun: false }) {
   );
   const items = hygiene.hasChanges ? await dependencies.board.listItems() : listed;
   const entries = [];
-  const slots = { remaining: dependencies.config.concurrency };
+  const state = {
+    dryRun: options.dryRun,
+    slots: { remaining: dependencies.config.concurrency },
+    pause: { until: options.pausedUntil }
+  };
+  const watched = {
+    ...dependencies,
+    agent: watchForPause(
+      dependencies.agent,
+      dependencies.clock,
+      state.pause
+    )
+  };
   for (const config2 of dependencies.config.stages) {
     const stage2 = {
       config: config2,
       handler: handlerFor(
-        dependencies,
+        watched,
         config2
-      )
+      ),
+      pause: state.pause
     };
     for (const item of items.filter((candidate) => candidate.status === config2.when.status)) {
       entries.push(await handleItem(
         dependencies,
         stage2,
         item,
-        {
-          dryRun: options.dryRun,
-          slots
-        }
+        state
       ));
     }
   }
   return {
     board: hygiene.entries,
-    entries
+    entries,
+    pausedUntil: isPaused(
+      state.pause,
+      dependencies.clock.now()
+    ) ? state.pause.until : void 0
   };
+}
+function watchForPause(agent, clock, pause) {
+  return {
+    async run(request2) {
+      const result = await agent.run(request2);
+      if (result.status === "paused") {
+        extendPause(
+          pause,
+          result.resumeAt ?? new Date(clock.now().getTime() + DEFAULT_PAUSE_MS)
+        );
+      }
+      return result;
+    }
+  };
+}
+function extendPause(pause, until) {
+  if (pause.until === void 0 || until.getTime() > pause.until.getTime()) {
+    pause.until = until;
+  }
+}
+function isPaused(pause, now) {
+  return pause.until !== void 0 && now.getTime() < pause.until.getTime();
 }
 async function handleItem(dependencies, stage2, item, state) {
   const planned = await planSafely(
@@ -29571,8 +29632,24 @@ async function handleItem(dependencies, stage2, item, state) {
     stage2,
     item
   );
-  const action = takeSlot(
+  if (planned.plan.pausedUntil !== void 0) {
+    extendPause(
+      state.pause,
+      planned.plan.pausedUntil
+    );
+  }
+  const isHeld = isPaused(
+    state.pause,
+    dependencies.clock.now()
+  ) && needsAgent(
     planned.plan.action,
+    stage2.config
+  );
+  const action = takeSlot(
+    isHeld ? skip(
+      "provider-paused",
+      void 0
+    ).action : planned.plan.action,
     state.slots
   );
   const result = planned.error ?? (state.dryRun ? void 0 : await executeSafely(
@@ -29602,6 +29679,9 @@ async function handleItem(dependencies, stage2, item, state) {
     }
   );
   return entry;
+}
+function needsAgent(action, stage2) {
+  return action.kind === "run" && runsAnAgent(stage2);
 }
 function takeSlot(action, slots) {
   if (action.kind !== "run") {
@@ -29690,7 +29770,8 @@ async function planItem(dependencies, stage2, item) {
       decision,
       stage2.handler
     ),
-    issue: issue2
+    issue: issue2,
+    ...decision.kind === "paused" ? { pausedUntil: decision.until } : {}
   };
 }
 async function checkTrigger(dependencies, issue2) {
@@ -29743,6 +29824,11 @@ function actionFor(decision, handler2) {
     case "awaiting-person":
       return skip(
         "awaiting-person",
+        void 0
+      ).action;
+    case "paused":
+      return skip(
+        "provider-paused",
         void 0
       ).action;
   }
@@ -29876,14 +29962,18 @@ async function runStage(dependencies, stage2, item, run3) {
     stage2.handler,
     issue2
   );
+  const until = outcome7.event === "paused" ? stage2.pause.until ?? new Date(dependencies.clock.now().getTime() + DEFAULT_PAUSE_MS) : void 0;
   await dependencies.repoHost.addComment(
     item.issue,
     markerComment(
       {
         ...marker,
-        event: outcome7.event
+        event: outcome7.event,
+        ...until === void 0 ? {} : { until }
       },
-      `Attempt ${run3.attempt} of the ${stageId} stage ended: ${outcome7.event}.
+      until === void 0 ? `Attempt ${run3.attempt} of the ${stageId} stage ended: ${outcome7.event}.
+
+${outcome7.detail}` : `Attempt ${run3.attempt} of the ${stageId} stage paused: the agent's provider hit a usage limit. This does not count as an attempt; the pipeline starts it again after ${until.toISOString()}.
 
 ${outcome7.detail}`
     )
@@ -29934,6 +30024,7 @@ var EVENT_TOTALS = {
   "failed": "failed",
   "blocked": "blocked",
   "denied": "denied",
+  "paused": "paused",
   "gave-up": "gaveUp"
 };
 async function pipelineStatus(dependencies, options = DEFAULT_OPTIONS) {
@@ -30104,6 +30195,7 @@ function totalsOf(runs) {
     failed: 0,
     blocked: 0,
     denied: 0,
+    paused: 0,
     gaveUp: 0
   };
   for (const run3 of runs) {
@@ -30310,9 +30402,6 @@ async function checkMergeLabels(dependencies, repository) {
     }
   }
   return checks;
-}
-function runsAnAgent(stage2) {
-  return stage2.id !== "verify" && (stage2.id !== "merge" || stage2.mode === "agent");
 }
 async function checkContext(dependencies, repository, stage2) {
   const subject = `${repository} ${stage2.id}`;
@@ -30571,6 +30660,7 @@ var ClaudeAgentProvider = class {
       },
       request2.timeoutMs
     );
+    let refusal;
     try {
       let result;
       for await (const message of this.query({
@@ -30583,8 +30673,15 @@ var ClaudeAgentProvider = class {
         if (message.type === "result") {
           result = message;
         }
+        refusal = usageLimitIn(message) ?? refusal;
       }
-      return abort.signal.aborted ? timedOut(request2) : toAgentResult(
+      if (abort.signal.aborted) {
+        return timedOut(request2);
+      }
+      return refusal !== void 0 && !hasSucceeded(result) ? paused(
+        refusal,
+        resultText(result)
+      ) : toAgentResult(
         result,
         request2.task,
         (finalText) => this.diagnostics?.(`The agent's final text ended with:
@@ -30592,7 +30689,14 @@ ${finalText.slice(-FINAL_TEXT_TAIL_CHARACTERS)}`)
       );
     } catch (error62) {
       const message = error62 instanceof Error ? error62.message : String(error62);
-      return abort.signal.aborted ? timedOut(request2) : failed(`The agent session failed: ${message}`);
+      if (abort.signal.aborted) {
+        return timedOut(request2);
+      }
+      const limit = refusal ?? (USAGE_LIMIT_TEXT.test(message) ? { resetsAt: void 0 } : void 0);
+      return limit === void 0 ? failed(`The agent session failed: ${message}`) : paused(
+        limit,
+        message
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -30903,6 +31007,31 @@ function mismatchedPaths(error62) {
     0,
     MAX_REPORTED_PATHS
   ).join(", ");
+}
+var USAGE_LIMIT_TEXT = /you['’]ve (?:hit|reached) your .*limit|out of usage credits/iu;
+var MS_PER_SECOND = 1e3;
+function usageLimitIn(message) {
+  if (message.type === "rate_limit_event" && message.rate_limit_info.status === "rejected") {
+    const resetsAt = message.rate_limit_info.resetsAt;
+    return { resetsAt: resetsAt === void 0 ? void 0 : new Date(resetsAt * MS_PER_SECOND) };
+  }
+  if (message.type === "assistant" && message.error === "rate_limit") {
+    return { resetsAt: void 0 };
+  }
+  return void 0;
+}
+function hasSucceeded(result) {
+  return result?.subtype === "success" && !result.is_error;
+}
+function resultText(result) {
+  return result?.subtype === "success" ? result.result : "The session ended without a result.";
+}
+function paused(limit, detail) {
+  return {
+    ...failed(`The provider refused the session for a usage limit: ${detail}`),
+    status: "paused",
+    ...limit.resetsAt === void 0 ? {} : { resumeAt: limit.resetsAt }
+  };
 }
 function timedOut(request2) {
   return failed(`The agent session ran out of time after ${Math.round(request2.timeoutMs / MS_PER_MINUTE3)} minutes.`);
@@ -35598,12 +35727,12 @@ function isUnprocessable(error62) {
 }
 
 // packages/github/src/app-tokens.ts
-var MS_PER_SECOND = 1e3;
+var MS_PER_SECOND2 = 1e3;
 var SECONDS_PER_MINUTE = 60;
 var JWT_BACKDATE_SECONDS = 60;
 var JWT_LIFETIME_SECONDS = 540;
 var RENEW_BEFORE_MINUTES = 5;
-var RENEW_BEFORE_MS = RENEW_BEFORE_MINUTES * SECONDS_PER_MINUTE * MS_PER_SECOND;
+var RENEW_BEFORE_MS = RENEW_BEFORE_MINUTES * SECONDS_PER_MINUTE * MS_PER_SECOND2;
 var GitHubAppTokens = class {
   credentials;
   fetch;
@@ -35703,7 +35832,7 @@ var GitHubAppTokens = class {
   }
 };
 function appJwt(appId, privateKey, now) {
-  const seconds = Math.floor(now.getTime() / MS_PER_SECOND);
+  const seconds = Math.floor(now.getTime() / MS_PER_SECOND2);
   const unsigned = [
     {
       alg: "RS256",
@@ -36583,14 +36712,19 @@ import { setTimeout as delay } from "node:timers/promises";
 async function runDaemon(options) {
   let ticks = 0;
   let failures = 0;
+  let pausedUntil;
   while (!isStopping(options.signal)) {
     try {
-      const report = await options.tick();
+      const report = await options.tick(pausedUntil);
       ticks += 1;
       failures = 0;
+      pausedUntil = report.pausedUntil;
       options.logger.info(
         "daemon.tick",
-        summarize(report)
+        {
+          ...summarize(report),
+          ...pausedUntil === void 0 ? {} : { pausedUntil: pausedUntil.toISOString() }
+        }
       );
     } catch (error62) {
       failures += 1;
@@ -37056,7 +37190,10 @@ function formatDoctor(report) {
 function formatTick(report, isDryRun) {
   const footer = isDryRun ? "Dry run: nothing was written." : "Done.";
   const shown = report.entries.filter((entry) => summaryOf3(entry) === void 0);
-  const summaries = describeSummaries(report.entries);
+  const summaries = [
+    ...describeSummaries(report.entries),
+    ...report.pausedUntil === void 0 ? [] : [`The agent's provider is paused for a usage limit until ${report.pausedUntil.toISOString()}: no agent session starts before then.`]
+  ];
   if (shown.length === 0 && report.board.length === 0) {
     return [
       "Nothing to do: no item is in a Status a stage starts from.",
@@ -37199,7 +37336,7 @@ a:hover { text-decoration: underline; }
 .badge { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; background: var(--idle-bg); color: var(--muted); }
 .badge.succeeded { background: var(--ok-bg); color: var(--ok); }
 .badge.failed, .badge.denied, .badge.gave-up { background: var(--bad-bg); color: var(--bad); }
-.badge.blocked, .badge.stale { background: var(--warn-bg); color: var(--warn); }
+.badge.blocked, .badge.stale, .badge.paused { background: var(--warn-bg); color: var(--warn); }
 .badge.started { background: var(--live-bg); color: var(--live); }
 .empty { color: var(--muted); font-size: 13px; margin: 4px; }
 .column.is-empty { padding: 6px 10px; }
@@ -37606,7 +37743,7 @@ var TOKEN_VARIABLES2 = [
   "GITHUB_TOKEN",
   "GH_TOKEN"
 ];
-var MS_PER_SECOND2 = 1e3;
+var MS_PER_SECOND3 = 1e3;
 var DEFAULT_INTERVAL_SECONDS = 60;
 var MIN_INTERVAL_SECONDS = 10;
 var DEFAULT_MONITOR_PORT = 4317;
@@ -37902,10 +38039,16 @@ async function run2(environment, options) {
   }
   try {
     await runDaemon({
-      intervalMs: options.intervalSeconds * MS_PER_SECOND2,
+      intervalMs: options.intervalSeconds * MS_PER_SECOND3,
       maxBackoffMs: MAX_BACKOFF_MS,
       signal: environment.shutdownSignal(),
-      tick: () => tick(dependencies),
+      tick: (pausedUntil) => tick(
+        dependencies,
+        {
+          dryRun: false,
+          ...pausedUntil === void 0 ? {} : { pausedUntil }
+        }
+      ),
       sleep: (ms, signal) => environment.sleep(
         ms,
         signal
