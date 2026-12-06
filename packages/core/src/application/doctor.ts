@@ -392,6 +392,7 @@ function statusesOf(stage: StageConfig): string[] {
         stage.blocked.status,
       ];
     case 'refine':
+    case 'conclude':
       return [
         stage.when.status,
         stage.done.status,

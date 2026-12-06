@@ -1217,13 +1217,27 @@ describe('GitHubRepoHost: sub-issues', () => {
           {
             number: 8,
             title: 'Part 1',
+            body: 'The first part.',
+            labels: [{ name: 'agent:go' }],
             state: 'closed',
+            state_reason: 'completed',
             repository: { full_name: 'acme/app' },
           },
           {
             number: 9,
             title: 'Part 2',
+            body: null,
+            labels: ['bug'],
             state: 'open',
+            state_reason: null,
+          },
+          {
+            number: 10,
+            title: 'Part 3',
+            body: 'Dropped.',
+            labels: [],
+            state: 'closed',
+            state_reason: 'not_planned',
           },
         ],
       },
@@ -1239,7 +1253,10 @@ describe('GitHubRepoHost: sub-issues', () => {
           number: 8,
         },
         title: 'Part 1',
+        body: 'The first part.',
+        labels: ['agent:go'],
         isOpen: false,
+        closedAs: 'completed',
       },
       {
         ref: {
@@ -1247,9 +1264,60 @@ describe('GitHubRepoHost: sub-issues', () => {
           number: 9,
         },
         title: 'Part 2',
+        body: '',
+        labels: ['bug'],
         isOpen: true,
+        closedAs: undefined,
+      },
+      {
+        ref: {
+          repository: 'acme/app',
+          number: 10,
+        },
+        title: 'Part 3',
+        body: 'Dropped.',
+        labels: [],
+        isOpen: false,
+        closedAs: 'not-planned',
       },
     ]);
+  });
+
+  it('replaces the body of an issue, then closes it as completed', async () => {
+    const {
+      host,
+      replay,
+    } = hostWith([
+      {
+        method: 'PATCH',
+        path: '/repos/acme/app/issues/7',
+        body: { number: 7 },
+      },
+      {
+        method: 'PATCH',
+        path: '/repos/acme/app/issues/7',
+        body: { number: 7 },
+      },
+    ]);
+
+    const ref = {
+      repository: 'acme/app',
+      number: 7,
+    };
+
+    await host.updateIssueBody(
+      ref,
+      '- [x] #8',
+    );
+
+    await host.closeIssue(ref);
+
+    expect(replay.nth(0).body).toEqual({ body: '- [x] #8' });
+
+    expect(replay.nth(1).body).toEqual({
+      state: 'closed',
+      state_reason: 'completed',
+    });
   });
 
   it('opens an issue with its assignees, then links it by id as a sub-issue', async () => {

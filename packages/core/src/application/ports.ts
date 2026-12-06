@@ -175,7 +175,12 @@ export interface IssueDraft {
 export interface SubIssue {
   readonly ref: IssueRef;
   readonly title: string;
+  readonly body: string;
+  readonly labels: readonly string[];
   readonly isOpen: boolean;
+
+  /** How a closed sub-issue was closed; `undefined` while it is open or when GitHub gave no reason. */
+  readonly closedAs: 'completed' | 'not-planned' | undefined;
 }
 
 /** Issues, comments and pull requests on the repository host. */
@@ -190,6 +195,12 @@ export interface RepoHostPort {
 
   /** Links an existing issue of the same repository as the last sub-issue of `parent`. */
   addSubIssue(parent: IssueRef, child: IssueRef): Promise<void>;
+
+  /** Replaces the body of an issue. */
+  updateIssueBody(ref: IssueRef, body: string): Promise<void>;
+
+  /** Closes an issue as completed. */
+  closeIssue(ref: IssueRef): Promise<void>;
 
   /** The open issues of a repository created at or after `createdAfter`, newest first. */
   listRecentIssues(repository: string, createdAfter: Date): Promise<IssueRef[]>;
@@ -270,8 +281,11 @@ export interface WorkspacePort {
 export interface AgentRequest {
   readonly stage: string;
 
-  /** `change` edits and commits; `review` reads and reports a verdict; `plan` reads and reports a plan. */
-  readonly task: 'change' | 'review' | 'plan';
+  /**
+   * `change` edits and commits; `review` reads and reports a verdict; `plan` reads and reports a plan;
+   * `conclude` reads and reports, per criterion of an umbrella issue, whether it is met.
+   */
+  readonly task: 'change' | 'review' | 'plan' | 'conclude';
   readonly cwd: string;
   readonly prompt: string;
   readonly maxTurns: number;
@@ -324,6 +338,26 @@ export interface AgentResult {
    * in the order they land. Absent or empty when the issue fits in one pull request.
    */
   readonly split?: readonly PlannedSubIssue[];
+
+  /** The check of a `conclude` task. */
+  readonly conclusion?: Conclusion;
+}
+
+/** What a `conclude` task found, criterion by criterion (ADR 0009). */
+export interface Conclusion {
+  readonly criteria: readonly CheckedCriterion[];
+
+  /** A suggested follow-up issue for each criterion that is not met; the pipeline only lists them. */
+  readonly followUps: readonly PlannedSubIssue[];
+}
+
+/** One criterion, task-list item or "done when" line of an umbrella issue, and what the check found. */
+export interface CheckedCriterion {
+  readonly criterion: string;
+  readonly verdict: 'met' | 'unmet' | 'unclear';
+
+  /** Where the check saw it: a file, a test, a sub-issue. */
+  readonly evidence: string;
 }
 
 /** One sub-issue a plan proposes, with the body a later refine run plans it from. */

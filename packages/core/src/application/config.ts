@@ -108,6 +108,23 @@ const refineStage = z.object({
   ...limitsOverride,
 }).strict();
 
+/** Checks an umbrella issue's scope once its sub-issues are closed, and closes it when all of it is met (ADR 0009). */
+const concludeStage = z.object({
+  id: z.literal('conclude'),
+  when: z.object({ status: statusName }).prefault({ status: IN_PROGRESS }),
+  done: z.object({ status: statusName }).prefault({ status: 'Done' }),
+  blocked: z.object({ status: statusName }).prefault({ status: 'Todo' }),
+  context: z.object({
+    phase: phase.default('V'),
+    agent: z.string().min(1).default('code-reviewer'),
+    agentByLabel: z.record(
+      z.string(),
+      z.string().min(1),
+    ).default({}),
+  }).prefault({}),
+  ...limitsOverride,
+}).strict();
+
 /**
  * The hosts a sandboxed agent command may reach unless the config lists its own: the common package
  * registries and GitHub's download hosts, so installing dependencies works and little else does.
@@ -234,6 +251,7 @@ const stage = z.discriminatedUnion(
     reviewStage,
     addressFeedbackStage,
     refineStage,
+    concludeStage,
     verifyStage,
     mergeStage,
   ],

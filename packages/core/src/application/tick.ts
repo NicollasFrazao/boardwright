@@ -65,6 +65,8 @@ export type SkipReason =
   | 'merge-not-opted-in'
   | 'verify-waiting'
   | 'has-sub-issues'
+  | 'sub-issues-open'
+  | 'sub-issues-checked'
   | 'in-flight'
   | 'up-to-date'
   | 'gave-up'
@@ -432,6 +434,7 @@ async function planItem(
   const problem = await checkTrigger(
     dependencies,
     issue,
+    stage.handler,
   ) ?? await stage.handler.precondition(issue);
 
   if (problem !== undefined) {
@@ -472,9 +475,14 @@ async function planItem(
   };
 }
 
+/**
+ * Whether a person released the stage on the issue: the trigger label on it, or on one of the issues the
+ * stage takes it from, added by someone with triage access when the config asks for it.
+ */
 async function checkTrigger(
   dependencies: TickDependencies,
   issue: Issue,
+  handler: StageHandler,
 ): Promise<SkipReason | undefined> {
   const trigger = dependencies.config.trigger;
 
@@ -482,7 +490,11 @@ async function checkTrigger(
     return 'issue-closed';
   }
 
-  if (!issue.labels.includes(trigger.label)) {
+  const released = handler.triggerIssues === undefined ? [issue] : await handler.triggerIssues(issue);
+
+  const candidates = released.filter((candidate) => candidate.labels.includes(trigger.label));
+
+  if (candidates.length === 0) {
     return 'not-triggered';
   }
 
@@ -490,12 +502,21 @@ async function checkTrigger(
     return undefined;
   }
 
-  const actor = await dependencies.repoHost.findLabelActor(
-    issue.ref,
-    trigger.label,
-  );
+  for (const candidate of candidates) {
+    const actor = await dependencies.repoHost.findLabelActor(
+      candidate.ref,
+      trigger.label,
+    );
 
-  return actor !== undefined && canTriage(actor.permission) ? undefined : 'trigger-without-triage';
+    if (
+      actor !== undefined
+      && canTriage(actor.permission)
+    ) {
+      return undefined;
+    }
+  }
+
+  return 'trigger-without-triage';
 }
 
 function actionFor(

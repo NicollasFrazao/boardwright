@@ -64,6 +64,12 @@ its output to the agent, whose push is a new head that is reviewed and verified 
   GitHub's sub-issues, each saying which one blocks it, none labelled. A part whose title an existing
   sub-issue already has is not opened again, so a retry finishes a split that failed half way. Implement
   skips an issue with sub-issues (`has-sub-issues`).
+- Once every sub-issue is closed, the optional `conclude` stage checks the umbrella issue's criteria
+  against the default branch ([ADR 0009](adr/0009-conclude-checks-an-umbrella-before-closing-it.md)). It
+  is released by the trigger label on a sub-issue, skips while one is open (`sub-issues-open`), and closes
+  the umbrella only when every criterion is met; gaps go to a person in a report, with suggested
+  follow-ups the pipeline never opens. A new sub-issue changes the checked set, so the stage runs again
+  once it closes; the same set is not checked twice (`sub-issues-checked`).
 - A session the provider refuses for a usage limit ends `paused`, with the reset time in the marker
   (`until=`), and does not count as an attempt ([ADR 0008](adr/0008-a-usage-limit-pauses-the-run-instead-of-failing-it.md)).
   The card goes back to the `when` Status, the rest of the tick starts no agent session, and after the

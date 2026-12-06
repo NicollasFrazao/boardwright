@@ -35,13 +35,14 @@ access to the repository) and moving its card to the Status a stage starts from.
 | --- | --- | --- | --- | --- | --- |
 | `refine` (optional) | Refine | — | Ready | Todo | Reads the code and posts a plan on the issue; changes nothing. A plan that splits the issue makes the pipeline open the sub-issues instead |
 | `implement` | Ready | In Progress | In review | Todo | Works on its own branch and opens a pull request that closes the issue, assigned to the issue's assignees. Skips an issue with sub-issues (`has-sub-issues`): they deliver it |
+| `conclude` (optional) | In Progress | — | Done | Todo | Once every sub-issue of an umbrella issue is closed and one carries the trigger label, checks each criterion of the umbrella against the default branch. Closes it only when all are met; otherwise posts the gaps and suggested follow-ups, and opens nothing ([ADR 0009](.context/docs/adr/0009-conclude-checks-an-umbrella-before-closing-it.md)) |
 | `review` | In review | — | — | — | Reviews each new head of the pull request; comments only, unless `approve` is on |
 | `address-feedback` | In review | — | — | — | Pushes fixes for unresolved review threads and failing checks, then the pipeline resolves the threads it addressed |
 | `merge` (opt-in) | In review | — | — | — | No agent by default: a deterministic policy merges through native auto-merge |
 
 The card reaches Done the way it does today: your board's automation moves it when the pull request is
 merged. A failed run is retried on a later tick, up to `maxAttempts`; then the pipeline gives up and
-comments on the issue (and, for `refine` and `implement`, moves the card to Todo). Deleting that comment
+comments on the issue (and, for `refine`, `implement` and `conclude`, moves the card to Todo). Deleting that comment
 lets it try again.
 
 When refine finds an issue too large for one pull request, its plan says how to split it, and the pipeline
@@ -239,6 +240,7 @@ stage, and a `context` that chooses the playbook from the repository's
 | Stage | Statuses (default) | `context` (default) |
 | --- | --- | --- |
 | `refine` | `when: Refine`, `done: Ready`, `blocked: Todo` | `P`, `architect-specialist` |
+| `conclude` | `when: In Progress`, `done: Done`, `blocked: Todo` | `V`, `code-reviewer` |
 | `implement` | `when: Ready`, `claim: In Progress`, `done: In review`, `blocked: Todo` | `E`, `feature-developer`, `bug: bug-fixer` |
 | `review` | `when: In review` | `R`, `code-reviewer` |
 | `address-feedback` | `when: In review` | `E`, `feature-developer`, `bug: bug-fixer` |
