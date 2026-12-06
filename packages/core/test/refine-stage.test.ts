@@ -1,6 +1,7 @@
 import {
   baseConfig,
   ISSUE,
+  keyOf,
   scenario,
   type Scenario,
 } from '@boardwright/testing';
@@ -266,3 +267,115 @@ function events(world: Scenario): string[] {
     return marker === undefined ? [] : [marker.event];
   });
 }
+
+describe('the refine stage: a plan that splits the issue', () => {
+  const SPLIT = [
+    {
+      title: 'Part 1: the foundation',
+      body: 'Scope of the foundation.',
+    },
+    {
+      title: 'Part 2: the feature',
+      body: 'Scope of the feature.',
+    },
+  ];
+
+  function splitWorld(): Scenario {
+    const world = refineWorld();
+
+    world.agent.result = {
+      ...world.agent.result,
+      split: SPLIT,
+    };
+
+    return world;
+  }
+
+  it('opens the sub-issues in order, links them, and lists them at the end of the plan', async () => {
+    const world = splitWorld();
+    const report = await tick(world.dependencies);
+
+    expect(report.entries[0]?.result).toMatchObject({
+      outcome: {
+        event: 'succeeded',
+        detail: 'Posted the plan and split the issue into #500, #501.',
+      },
+    });
+
+    expect(world.repoHost.createdIssues.map((draft) => draft.title)).toEqual([
+      'Part 1: the foundation',
+      'Part 2: the feature',
+    ]);
+
+    const [
+      first,
+      second,
+    ] = world.repoHost.createdIssues;
+
+    expect(first?.body).toBe('Part of #7. Sub-issue 1 of 2 from the plan on #7; the sub-issues land in order.\n\nScope of the foundation.');
+    expect(second?.body).toContain('**Blocked by #500**: release it to the pipeline once that one is merged.');
+    expect(first?.assignees).toEqual(world.repoHost.issues.get(keyOf(ISSUE))?.assignees);
+
+    expect((await world.repoHost.listSubIssues(ISSUE)).map((subIssue) => subIssue.ref.number)).toEqual([
+      500,
+      501,
+    ]);
+
+    expect(world.repoHost.issues.get('acme/app#500')?.labels).toEqual([]);
+
+    const plan = planComments(world)[0] ?? '';
+
+    expect(plan).toContain('## Sub-issues');
+    expect(plan).toContain('1. #500 Part 1: the foundation\n2. #501 Part 2: the feature');
+    expect(world.agent.requests[0]?.prompt).toContain('list the sub-issues in the report\'s `split`');
+  });
+
+  it('opens only the parts a run that failed half way left out, and none twice', async () => {
+    const world = splitWorld();
+
+    world.repoHost.issues.set(
+      'acme/app#600',
+      {
+        ref: {
+          repository: 'acme/app',
+          number: 600,
+        },
+        title: 'Part 1: the foundation',
+        body: '',
+        labels: [],
+        isOpen: true,
+        assignees: [],
+      },
+    );
+
+    await world.repoHost.addSubIssue(
+      ISSUE,
+      {
+        repository: 'acme/app',
+        number: 600,
+      },
+    );
+
+    await tick(world.dependencies);
+
+    expect(world.repoHost.createdIssues.map((draft) => draft.title)).toEqual(['Part 2: the feature']);
+    expect(world.repoHost.createdIssues[0]?.body).toContain('**Blocked by #600**');
+  });
+
+  it('treats a split of one part as no split', async () => {
+    const world = refineWorld();
+
+    world.agent.result = {
+      ...world.agent.result,
+      split: [SPLIT[0] ?? {
+        title: '',
+        body: '',
+      }],
+    };
+
+    await tick(world.dependencies);
+
+    expect(world.repoHost.createdIssues).toEqual([]);
+    expect(planComments(world)[0]).not.toContain('## Sub-issues');
+  });
+});

@@ -161,9 +161,35 @@ export interface PullRequestDraft {
   readonly assignees: readonly string[];
 }
 
+/** What the pipeline asks the repository host to open as a new issue. */
+export interface IssueDraft {
+  readonly repository: string;
+  readonly title: string;
+  readonly body: string;
+
+  /** The logins to assign: the parent issue's, so the sub-issue reaches the same people. */
+  readonly assignees: readonly string[];
+}
+
+/** A sub-issue of an issue, as GitHub's sub-issues link them. */
+export interface SubIssue {
+  readonly ref: IssueRef;
+  readonly title: string;
+  readonly isOpen: boolean;
+}
+
 /** Issues, comments and pull requests on the repository host. */
 export interface RepoHostPort {
   getIssue(ref: IssueRef): Promise<Issue>;
+
+  /** The sub-issues of an issue, in their order on the parent. */
+  listSubIssues(ref: IssueRef): Promise<SubIssue[]>;
+
+  /** Opens an issue in the draft's repository; resolves its reference. */
+  createIssue(draft: IssueDraft): Promise<IssueRef>;
+
+  /** Links an existing issue of the same repository as the last sub-issue of `parent`. */
+  addSubIssue(parent: IssueRef, child: IssueRef): Promise<void>;
 
   /** The open issues of a repository created at or after `createdAfter`, newest first. */
   listRecentIssues(repository: string, createdAfter: Date): Promise<IssueRef[]>;
@@ -292,6 +318,18 @@ export interface AgentResult {
 
   /** The plan of a `plan` task, in Markdown. */
   readonly plan: string | undefined;
+
+  /**
+   * For a `plan` task that found the issue too large for one pull request: the sub-issues to open instead,
+   * in the order they land. Absent or empty when the issue fits in one pull request.
+   */
+  readonly split?: readonly PlannedSubIssue[];
+}
+
+/** One sub-issue a plan proposes, with the body a later refine run plans it from. */
+export interface PlannedSubIssue {
+  readonly title: string;
+  readonly body: string;
 }
 
 /** An agent runtime (Claude first). */

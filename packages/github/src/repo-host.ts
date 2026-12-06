@@ -2,6 +2,7 @@ import type {
   ChecksState,
   Feedback,
   Issue,
+  IssueDraft,
   MergeFacts,
   Mergeability,
   IssueComment,
@@ -12,6 +13,7 @@ import type {
   RepoHostPort,
   RepositoryPermission,
   ReviewDraft,
+  SubIssue,
 } from '@boardwright/core';
 import {
   parseReviewMarker,
@@ -371,6 +373,65 @@ export class GitHubRepoHost implements RepoHostPort {
       isOpen: data.state === 'open',
       assignees: (data.assignees ?? []).map((user) => user.login),
     };
+  }
+
+  /** The sub-issues of an issue, in their order on the parent; the first 100 are enough for a split. */
+  async listSubIssues(ref: IssueRef): Promise<SubIssue[]> {
+    const { data } = await this.client.rest.issues.listSubIssues({
+      ...splitRepository(ref.repository),
+      issue_number: ref.number,
+      per_page: 100,
+    });
+
+    return data.map((subIssue) => ({
+      ref: {
+        repository: subIssue.repository?.full_name ?? ref.repository,
+        number: subIssue.number,
+      },
+      title: subIssue.title,
+      isOpen: subIssue.state === 'open',
+    }));
+  }
+
+  /** Opens an issue with its assignees, as the pipeline's actor; resolves its reference. */
+  async createIssue(draft: IssueDraft): Promise<IssueRef> {
+    const client = await this.actorFor(draft.repository);
+
+    const { data } = await client.rest.issues.create({
+      ...splitRepository(draft.repository),
+      title: draft.title,
+      body: draft.body,
+      assignees: [...draft.assignees],
+    });
+
+    return {
+      repository: draft.repository,
+      number: data.number,
+    };
+  }
+
+  /**
+   * Links an issue as the last sub-issue of `parent`, as the pipeline's actor.
+   *
+   * @remarks
+   * The endpoint takes the child's id, not its number, so the child is read first.
+   */
+  async addSubIssue(
+    parent: IssueRef,
+    child: IssueRef,
+  ): Promise<void> {
+    const { data } = await this.client.rest.issues.get({
+      ...splitRepository(child.repository),
+      issue_number: child.number,
+    });
+
+    const client = await this.actorFor(parent.repository);
+
+    await client.rest.issues.addSubIssue({
+      ...splitRepository(parent.repository),
+      issue_number: parent.number,
+      sub_issue_id: data.id,
+    });
   }
 
   /**

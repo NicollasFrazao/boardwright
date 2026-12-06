@@ -1206,3 +1206,108 @@ describe('GitHubRepoHost: recent issues', () => {
     )).toEqual([]);
   });
 });
+
+describe('GitHubRepoHost: sub-issues', () => {
+  it('lists the sub-issues of an issue in order, with their state', async () => {
+    const { host } = hostWith([
+      {
+        method: 'GET',
+        path: '/repos/acme/app/issues/7/sub_issues',
+        body: [
+          {
+            number: 8,
+            title: 'Part 1',
+            state: 'closed',
+            repository: { full_name: 'acme/app' },
+          },
+          {
+            number: 9,
+            title: 'Part 2',
+            state: 'open',
+          },
+        ],
+      },
+    ]);
+
+    expect(await host.listSubIssues({
+      repository: 'acme/app',
+      number: 7,
+    })).toEqual([
+      {
+        ref: {
+          repository: 'acme/app',
+          number: 8,
+        },
+        title: 'Part 1',
+        isOpen: false,
+      },
+      {
+        ref: {
+          repository: 'acme/app',
+          number: 9,
+        },
+        title: 'Part 2',
+        isOpen: true,
+      },
+    ]);
+  });
+
+  it('opens an issue with its assignees, then links it by id as a sub-issue', async () => {
+    const {
+      host,
+      replay,
+    } = hostWith([
+      {
+        method: 'POST',
+        path: '/repos/acme/app/issues',
+        status: 201,
+        body: {
+          id: 9001,
+          number: 9,
+        },
+      },
+      {
+        method: 'GET',
+        path: '/repos/acme/app/issues/9',
+        body: {
+          id: 9001,
+          number: 9,
+        },
+      },
+      {
+        method: 'POST',
+        path: '/repos/acme/app/issues/7/sub_issues',
+        status: 201,
+        body: {},
+      },
+    ]);
+
+    const ref = await host.createIssue({
+      repository: 'acme/app',
+      title: 'Part 2',
+      body: 'Part of #7.',
+      assignees: ['octocat'],
+    });
+
+    expect(ref).toEqual({
+      repository: 'acme/app',
+      number: 9,
+    });
+
+    expect(replay.nth(0).body).toEqual({
+      title: 'Part 2',
+      body: 'Part of #7.',
+      assignees: ['octocat'],
+    });
+
+    await host.addSubIssue(
+      {
+        repository: 'acme/app',
+        number: 7,
+      },
+      ref,
+    );
+
+    expect(replay.nth(2).body).toEqual({ sub_issue_id: 9001 });
+  });
+});

@@ -145,7 +145,7 @@ export function buildPlanPrompt(input: PlanPromptInput): string {
     '1. Read only: do not change, commit or push anything.',
     '2. Write a plan the implement stage can follow in one pull request: the scope, the acceptance criteria, the files and layers it touches, and the tests that prove each criterion.',
     '3. Follow the repository\'s conventions and architecture; call out a new port, a contract change or a decision worth an ADR.',
-    '4. If the issue is too large for one pull request, say how to split it into sub-issues instead.',
+    '4. If the issue is too large for one pull request, split it: list the sub-issues in the report\'s `split`, in the order they land, each with a title and a body a later plan can start from (scope, acceptance criteria, what it builds on). The pipeline opens them and never implements this issue as a whole; the plan then explains the split and details the first sub-issue.',
     '5. If you cannot plan it without an answer from a person, stop and say exactly what is missing.',
     '',
     ISSUE_HEADING,

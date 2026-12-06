@@ -64,6 +64,7 @@ export type SkipReason =
   | 'merge-waiting'
   | 'merge-not-opted-in'
   | 'verify-waiting'
+  | 'has-sub-issues'
   | 'in-flight'
   | 'up-to-date'
   | 'gave-up'

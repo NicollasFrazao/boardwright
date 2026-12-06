@@ -33,8 +33,8 @@ access to the repository) and moving its card to the Status a stage starts from.
 
 | Stage | Starts from | While it runs | When it succeeds | When the agent needs a person | What the agent does |
 | --- | --- | --- | --- | --- | --- |
-| `refine` (optional) | Refine | — | Ready | Todo | Reads the code and posts a plan on the issue; changes nothing |
-| `implement` | Ready | In Progress | In review | Todo | Works on its own branch and opens a pull request that closes the issue, assigned to the issue's assignees |
+| `refine` (optional) | Refine | — | Ready | Todo | Reads the code and posts a plan on the issue; changes nothing. A plan that splits the issue makes the pipeline open the sub-issues instead |
+| `implement` | Ready | In Progress | In review | Todo | Works on its own branch and opens a pull request that closes the issue, assigned to the issue's assignees. Skips an issue with sub-issues (`has-sub-issues`): they deliver it |
 | `review` | In review | — | — | — | Reviews each new head of the pull request; comments only, unless `approve` is on |
 | `address-feedback` | In review | — | — | — | Pushes fixes for unresolved review threads and failing checks, then the pipeline resolves the threads it addressed |
 | `merge` (opt-in) | In review | — | — | — | No agent by default: a deterministic policy merges through native auto-merge |
@@ -43,6 +43,12 @@ The card reaches Done the way it does today: your board's automation moves it wh
 merged. A failed run is retried on a later tick, up to `maxAttempts`; then the pipeline gives up and
 comments on the issue (and, for `refine` and `implement`, moves the card to Todo). Deleting that comment
 lets it try again.
+
+When refine finds an issue too large for one pull request, its plan says how to split it, and the pipeline
+opens the sub-issues in order: each one is assigned like the issue, linked as its sub-issue, says which
+sub-issue blocks it, and is left without the trigger label, because releasing work stays a person's
+decision. The plan comment lists them. The issue itself is never implemented as a whole: implement skips any
+issue with sub-issues, whoever created them.
 
 When the agent's provider refuses a session for a usage limit (for example, the subscription's 5-hour
 limit), the run is paused, not failed: it does not count as an attempt, no other agent session starts

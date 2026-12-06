@@ -27738,7 +27738,7 @@ function buildPlanPrompt(input2) {
     "1. Read only: do not change, commit or push anything.",
     "2. Write a plan the implement stage can follow in one pull request: the scope, the acceptance criteria, the files and layers it touches, and the tests that prove each criterion.",
     "3. Follow the repository's conventions and architecture; call out a new port, a contract change or a decision worth an ADR.",
-    "4. If the issue is too large for one pull request, say how to split it into sub-issues instead.",
+    "4. If the issue is too large for one pull request, split it: list the sub-issues in the report's `split`, in the order they land, each with a title and a body a later plan can start from (scope, acceptance criteria, what it builds on). The pipeline opens them and never implements this issue as a whole; the plan then explains the split and details the first sub-issue.",
     "5. If you cannot plan it without an answer from a person, stop and say exactly what is missing.",
     "",
     ISSUE_HEADING,
@@ -28437,6 +28437,76 @@ function outcome2(event, detail) {
   };
 }
 
+// packages/core/src/application/split-issue.ts
+var MIN_SPLIT_PARTS = 2;
+function splitOf(parts) {
+  return parts !== void 0 && parts.length >= MIN_SPLIT_PARTS ? parts : [];
+}
+async function openSubIssues(repoHost, issue2, parts) {
+  const existing = new Map((await repoHost.listSubIssues(issue2.ref)).map((subIssue) => [
+    subIssue.title,
+    subIssue.ref
+  ]));
+  const opened = [];
+  for (const [
+    index,
+    part
+  ] of parts.entries()) {
+    const ref = existing.get(part.title) ?? await openSubIssue(
+      repoHost,
+      issue2,
+      {
+        part,
+        position: index + 1,
+        total: parts.length,
+        blockedBy: opened.at(-1)?.ref
+      }
+    );
+    opened.push({
+      ref,
+      title: part.title
+    });
+  }
+  return opened;
+}
+function splitSection(issue2, subIssues) {
+  return [
+    "## Sub-issues",
+    "",
+    `The issue is split into ${subIssues.length} sub-issues, one pull request each; the pipeline does not implement #${issue2.ref.number} itself. Release each sub-issue with the trigger label once the one before it is merged.`,
+    "",
+    ...subIssues.map((subIssue, index) => `${index + 1}. #${subIssue.ref.number} ${subIssue.title}`)
+  ].join("\n");
+}
+async function openSubIssue(repoHost, issue2, place) {
+  const ref = await repoHost.createIssue({
+    repository: issue2.ref.repository,
+    title: place.part.title,
+    body: subIssueBody(
+      issue2,
+      place
+    ),
+    assignees: issue2.assignees
+  });
+  await repoHost.addSubIssue(
+    issue2.ref,
+    ref
+  );
+  return ref;
+}
+function subIssueBody(issue2, place) {
+  const parent = issue2.ref.number;
+  return [
+    `Part of #${parent}. Sub-issue ${place.position} of ${place.total} from the plan on #${parent}; the sub-issues land in order.`,
+    ...place.blockedBy === void 0 ? [] : [
+      "",
+      `**Blocked by #${place.blockedBy.number}**: release it to the pipeline once that one is merged.`
+    ],
+    "",
+    place.part.body.trim()
+  ].join("\n");
+}
+
 // packages/core/src/application/refine-stage.ts
 var PLAN_MARKER = "<!-- boardwright:plan v=1 -->";
 async function hasPlan(repoHost, issue2) {
@@ -28487,16 +28557,28 @@ async function runRefineStage(dependencies, run3) {
         "The agent finished without a plan."
       );
     }
+    const subIssues = await openSubIssues(
+      dependencies.repoHost,
+      run3.issue,
+      splitOf(result.split)
+    );
+    const section = subIssues.length === 0 ? "" : `
+
+${splitSection(
+      run3.issue,
+      subIssues
+    )}`;
     await dependencies.repoHost.addComment(
       run3.issue.ref,
       `${PLAN_MARKER}
 **boardwright plan** for #${run3.issue.ref.number}
 
-${plan}`
+${plan}${section}`
     );
+    const numbers = subIssues.map((subIssue) => "#" + String(subIssue.ref.number)).join(", ");
     return outcome3(
       "succeeded",
-      "Posted the plan on the issue."
+      subIssues.length === 0 ? "Posted the plan on the issue." : `Posted the plan and split the issue into ${numbers}.`
     );
   } finally {
     await dependencies.workspaces.dispose(workspace);
@@ -29347,7 +29429,8 @@ function handlerFor(dependencies, stage2) {
         repairStatus: stage2.done.status,
         giveUpStatus: stage2.blocked.status,
         holdsBlockedInPlace: stage2.blocked.status === stage2.when.status,
-        precondition: () => Promise.resolve(void 0),
+        // An issue with sub-issues is delivered by them, one pull request each, never as a whole.
+        precondition: async (issue2) => (await dependencies.repoHost.listSubIssues(issue2.ref)).length > 0 ? "has-sub-issues" : void 0,
         isResultInPlace: async (issue2) => await openPullRequest(issue2) !== void 0,
         run: (issue2) => runImplementStage(
           dependencies,
@@ -30838,7 +30921,12 @@ var planReport = external_exports.object({
     "blocked"
   ]),
   summary: external_exports.string(),
-  plan: external_exports.string()
+  plan: external_exports.string(),
+  // The sub-issues to open instead, in order, when the issue is too large for one pull request.
+  split: external_exports.array(external_exports.object({
+    title: external_exports.string().min(1),
+    body: external_exports.string().min(1)
+  })).optional()
 });
 var PLAN_REPORT_SCHEMA = external_exports.toJSONSchema(
   planReport,
@@ -31197,7 +31285,8 @@ function toPlanResult(result, onUnreadable) {
     pullRequest: void 0,
     review: void 0,
     addressedThreadIds: [],
-    plan: report.data.status === "completed" ? report.data.plan : void 0
+    plan: report.data.status === "completed" ? report.data.plan : void 0,
+    ...report.data.status === "completed" && report.data.split !== void 0 ? { split: report.data.split } : {}
   };
 }
 function toReviewResult(result, onUnreadable) {
@@ -36521,6 +36610,54 @@ var GitHubRepoHost = class {
       isOpen: data.state === "open",
       assignees: (data.assignees ?? []).map((user) => user.login)
     };
+  }
+  /** The sub-issues of an issue, in their order on the parent; the first 100 are enough for a split. */
+  async listSubIssues(ref) {
+    const { data } = await this.client.rest.issues.listSubIssues({
+      ...splitRepository(ref.repository),
+      issue_number: ref.number,
+      per_page: 100
+    });
+    return data.map((subIssue) => ({
+      ref: {
+        repository: subIssue.repository?.full_name ?? ref.repository,
+        number: subIssue.number
+      },
+      title: subIssue.title,
+      isOpen: subIssue.state === "open"
+    }));
+  }
+  /** Opens an issue with its assignees, as the pipeline's actor; resolves its reference. */
+  async createIssue(draft) {
+    const client = await this.actorFor(draft.repository);
+    const { data } = await client.rest.issues.create({
+      ...splitRepository(draft.repository),
+      title: draft.title,
+      body: draft.body,
+      assignees: [...draft.assignees]
+    });
+    return {
+      repository: draft.repository,
+      number: data.number
+    };
+  }
+  /**
+   * Links an issue as the last sub-issue of `parent`, as the pipeline's actor.
+   *
+   * @remarks
+   * The endpoint takes the child's id, not its number, so the child is read first.
+   */
+  async addSubIssue(parent, child) {
+    const { data } = await this.client.rest.issues.get({
+      ...splitRepository(child.repository),
+      issue_number: child.number
+    });
+    const client = await this.actorFor(parent.repository);
+    await client.rest.issues.addSubIssue({
+      ...splitRepository(parent.repository),
+      issue_number: parent.number,
+      sub_issue_id: data.id
+    });
   }
   /**
    * The open issues created at or after `createdAfter`, newest first.

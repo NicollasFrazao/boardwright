@@ -43,8 +43,10 @@ the people who could have made the change themselves.
   to run a config with a merge stage without one. The App's key is read from a file or a secret, never
   stored by boardwright, and its installation tokens last an hour; the key's variable is removed from the
   agent's environment, and the agent's sandbox denies reading `~/.config/boardwright`.
-- **The App writes as the pipeline:** with an App, the run markers, the plan, the notices, the reviews and
-  the resolved threads go out as `<app>[bot]`; the board, the push and the pull request stay on the main
+- **The App writes as the pipeline:** with an App, the run markers, the plan, the sub-issues a plan splits
+  an issue into, the notices, the reviews and the resolved threads go out as `<app>[bot]`. The sub-issues
+  carry no trigger label: a label the App added would not count anyway (the App has no triage role), so
+  releasing them stays with a person; the board, the push and the pull request stay on the main
   token (GitHub Apps cannot reach a personal account's Projects v2, and the App must not be the author of
   the pull requests it may approve). The merger merges at the
   evaluated head commit (`sha`), so a push after the evaluation fails the merge instead of merging
