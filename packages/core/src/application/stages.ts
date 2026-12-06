@@ -10,6 +10,7 @@ import {
   type StageOutcome,
 } from './implement-stage.ts';
 import type { MergeFacts } from '../domain/merge-policy.ts';
+import type { IssueRef } from '../domain/pipeline.ts';
 import type {
   Issue,
   Logger,
@@ -19,6 +20,12 @@ import {
   hasFeedback,
   runFeedbackStage,
 } from './feedback-stage.ts';
+import {
+  concludePrecondition,
+  concludeTriggers,
+  runConcludeStage,
+  type ConcludePrecondition,
+} from './conclude-stage.ts';
 import {
   hasPlan,
   runRefineStage,
@@ -47,7 +54,14 @@ export type StagePrecondition =
   | 'merge-waiting'
   | 'merge-not-opted-in'
   | 'verify-waiting'
-  | 'has-sub-issues';
+  | 'has-sub-issues'
+  | ConcludePrecondition;
+
+/** An issue whose trigger label can release a stage, with its labels. */
+export interface TriggerIssue {
+  readonly ref: IssueRef;
+  readonly labels: readonly string[];
+}
 
 /**
  * What the loop needs to know about one stage: when it applies, when its work is already in place, how
@@ -68,6 +82,12 @@ export interface StageHandler {
    * go-ahead has to be the trigger label added again (`blocked.status` equal to `when.status`).
    */
   readonly holdsBlockedInPlace: boolean;
+
+  /**
+   * The issues whose trigger label releases the stage, when they are not the item's own issue: the conclude
+   * stage takes it from a sub-issue, since an umbrella issue itself is never released.
+   */
+  readonly triggerIssues?: (issue: Issue) => Promise<readonly TriggerIssue[]>;
   precondition(issue: Issue): Promise<StagePrecondition | undefined>;
 
   /** Whether the result of the last successful run still stands (an open pull request, a review of the head). */
@@ -163,6 +183,36 @@ export function handlerFor(
           issue,
         ),
         run: (issue) => runRefineStage(
+          dependencies,
+          {
+            ...run,
+            stage,
+            issue,
+          },
+        ),
+        statusAfter: (event) => movingStatusAfter(
+          stage,
+          event,
+        ),
+      };
+    case 'conclude':
+      return {
+        claimStatus: undefined,
+        repairStatus: stage.done.status,
+        giveUpStatus: stage.blocked.status,
+        holdsBlockedInPlace: false,
+        triggerIssues: (issue) => concludeTriggers(
+          dependencies.repoHost,
+          issue,
+        ),
+        precondition: (issue) => concludePrecondition(
+          dependencies.repoHost,
+          issue,
+        ),
+
+        // A run that met every criterion closed the issue; one that found gaps is held by its precondition.
+        isResultInPlace: () => Promise.resolve(false),
+        run: (issue) => runConcludeStage(
           dependencies,
           {
             ...run,
@@ -342,7 +392,7 @@ interface MovingStage {
 }
 
 /**
- * Where a card-moving stage (implement, refine) sends a card: forward on success, back on a failure or a
+ * Where a card-moving stage (implement, refine, conclude) sends a card: forward on success, back on a failure or a
  * pause of the provider, to a person otherwise.
  */
 function movingStatusAfter(

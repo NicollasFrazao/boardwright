@@ -183,6 +183,35 @@ export const PLAN_REPORT_SCHEMA: Record<string, unknown> = z.toJSONSchema(
   SCHEMA_DRAFT,
 );
 
+const concludeReport = z.object({
+  status: z.enum([
+    'completed',
+    'blocked',
+  ]),
+  summary: z.string(),
+
+  // One entry per criterion, task-list item and "done when" line of the umbrella issue (ADR 0009).
+  criteria: z.array(z.object({
+    criterion: z.string().min(1),
+    verdict: z.enum([
+      'met',
+      'unmet',
+      'unclear',
+    ]),
+    evidence: z.string().min(1),
+  })),
+  followUps: z.array(z.object({
+    title: z.string().min(1),
+    body: z.string().min(1),
+  })),
+});
+
+/** The structured output a conclude session must end with. */
+export const CONCLUDE_REPORT_SCHEMA: Record<string, unknown> = z.toJSONSchema(
+  concludeReport,
+  SCHEMA_DRAFT,
+);
+
 /** The tools a reviewing or planning agent may use: it reads and runs checks, it never edits. */
 export const REVIEW_TOOLS: readonly string[] = [
   'Read',
@@ -649,6 +678,13 @@ function toAgentResult(
     );
   }
 
+  if (task === 'conclude') {
+    return toConcludeResult(
+      result,
+      onUnreadable,
+    );
+  }
+
   const report = agentReport.safeParse(result.structured_output);
 
   if (!report.success) {
@@ -688,7 +724,40 @@ function reportSchemaFor(task: AgentRequest['task']): Record<string, unknown> {
       return REVIEW_REPORT_SCHEMA;
     case 'plan':
       return PLAN_REPORT_SCHEMA;
+    case 'conclude':
+      return CONCLUDE_REPORT_SCHEMA;
   }
+}
+
+function toConcludeResult(
+  result: SDKResultSuccess,
+  onUnreadable: (finalText: string) => void,
+): AgentResult {
+  const report = concludeReport.safeParse(result.structured_output);
+
+  if (!report.success) {
+    return unreadableReport(
+      'check',
+      result,
+      report.error,
+      onUnreadable,
+    );
+  }
+
+  return {
+    status: report.data.status,
+    summary: report.data.summary,
+    pullRequest: undefined,
+    review: undefined,
+    addressedThreadIds: [],
+    plan: undefined,
+    ...report.data.status === 'completed' ? {
+      conclusion: {
+        criteria: report.data.criteria,
+        followUps: report.data.followUps,
+      },
+    } : {},
+  };
 }
 
 function toPlanResult(
@@ -756,7 +825,7 @@ function toReviewResult(
  * posted on the issue. The agent's final text goes to `onUnreadable`, which stays on the runner.
  */
 function unreadableReport(
-  kind: 'result' | 'plan' | 'review',
+  kind: 'result' | 'plan' | 'review' | 'check',
   result: SDKResultSuccess,
   error: z.ZodError,
   onUnreadable: (finalText: string) => void,

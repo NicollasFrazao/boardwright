@@ -389,8 +389,37 @@ export class GitHubRepoHost implements RepoHostPort {
         number: subIssue.number,
       },
       title: subIssue.title,
+      body: subIssue.body ?? '',
+      labels: subIssue.labels.map((label) => typeof label === 'string' ? label : label.name ?? ''),
       isOpen: subIssue.state === 'open',
+      closedAs: closedAs(subIssue.state_reason),
     }));
+  }
+
+  /** Replaces the body of an issue, as the pipeline's actor. */
+  async updateIssueBody(
+    ref: IssueRef,
+    body: string,
+  ): Promise<void> {
+    const client = await this.actorFor(ref.repository);
+
+    await client.rest.issues.update({
+      ...splitRepository(ref.repository),
+      issue_number: ref.number,
+      body,
+    });
+  }
+
+  /** Closes an issue as completed, as the pipeline's actor. */
+  async closeIssue(ref: IssueRef): Promise<void> {
+    const client = await this.actorFor(ref.repository);
+
+    await client.rest.issues.update({
+      ...splitRepository(ref.repository),
+      issue_number: ref.number,
+      state: 'closed',
+      state_reason: 'completed',
+    });
   }
 
   /** Opens an issue with its assignees, as the pipeline's actor; resolves its reference. */
@@ -913,6 +942,19 @@ export class GitHubRepoHost implements RepoHostPort {
 
 function toPermission(value: string | undefined): RepositoryPermission | undefined {
   return value !== undefined && ROLE_PERMISSIONS.has(value) ? value as RepositoryPermission : undefined;
+}
+
+/** How GitHub says an issue closed, in the port's terms; a reopened or open issue has no close reason. */
+function closedAs(stateReason: string | null | undefined): SubIssue['closedAs'] {
+  switch (stateReason) {
+    case 'completed':
+      return 'completed';
+    case 'not_planned':
+    case 'duplicate':
+      return 'not-planned';
+    default:
+      return undefined;
+  }
 }
 
 function isLabeledWith(

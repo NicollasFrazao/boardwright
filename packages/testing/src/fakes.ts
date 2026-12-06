@@ -442,7 +442,10 @@ export class FakeRepoHost implements RepoHostPort {
         {
           ref: child,
           title: issue.title,
+          body: issue.body,
+          labels: issue.labels,
           isOpen: issue.isOpen,
+          closedAs: undefined,
         },
       ],
     );
@@ -450,11 +453,51 @@ export class FakeRepoHost implements RepoHostPort {
     return Promise.resolve();
   }
 
+  /** Replaces the stored issue's body; rejects when there is none. */
+  updateIssueBody(
+    ref: IssueRef,
+    body: string,
+  ): Promise<void> {
+    return this.changeIssue(
+      ref,
+      { body },
+    );
+  }
+
+  /** Marks the stored issue closed; rejects when there is none. */
+  closeIssue(ref: IssueRef): Promise<void> {
+    return this.changeIssue(
+      ref,
+      { isOpen: false },
+    );
+  }
+
   /** The stored issue; rejects when there is none. */
   getIssue(ref: IssueRef): Promise<Issue> {
     const issue = this.issues.get(keyOf(ref));
 
     return issue === undefined ? Promise.reject(new Error(`No issue ${keyOf(ref)}`)) : Promise.resolve(issue);
+  }
+
+  private changeIssue(
+    ref: IssueRef,
+    change: Partial<Issue>,
+  ): Promise<void> {
+    const issue = this.issues.get(keyOf(ref));
+
+    if (issue === undefined) {
+      return Promise.reject(new Error(`No issue ${keyOf(ref)}`));
+    }
+
+    this.issues.set(
+      keyOf(ref),
+      {
+        ...issue,
+        ...change,
+      },
+    );
+
+    return Promise.resolve();
   }
 
   /** The stored labeller of the issue. */
