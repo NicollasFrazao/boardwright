@@ -36,10 +36,14 @@ records the pause must not make an older runner do something worse than it does 
   - as a fallback, the text Claude Code ends the session with ("You've hit your … limit", "out of usage
     credits").
 
+  The reset time is the `rate_limit_event`'s `resetsAt`; when the session gives none, it is the wall time
+  the refusal text names, read in the text's time zone ("resets 4:20am (America/Sao_Paulo)", or with a
+  date, "resets Dec 8, 8pm (…)"), the next such instant after now (#141).
+
   A session that sees a rejected limit and still finishes (on overage) keeps its own result.
 - **Marker:** a new event `paused`, followed by `until=<ISO time>`, still `v=1`:
   `<!-- boardwright:run v=1 stage=… run=… attempt=N event=paused until=2026-12-05T16:20:00.000Z -->`.
-  Without a time from the provider, `until` is 15 minutes later (`DEFAULT_PAUSE_MS`).
+  Without a time from the provider, in the session or its text, `until` is 15 minutes later (`DEFAULT_PAUSE_MS`).
 - **Decision (`decideRun`):** a paused run gives its attempt back:
   - before `until`, the decision is `paused`, and the tick skips the item (`provider-paused`);
   - after it, the same attempt number starts again, so a pause never brings `gave-up` closer;

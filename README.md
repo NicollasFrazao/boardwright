@@ -46,8 +46,8 @@ lets it try again.
 
 When the agent's provider refuses a session for a usage limit (for example, the subscription's 5-hour
 limit), the run is paused, not failed: it does not count as an attempt, no other agent session starts
-until the reset time the provider gave (15 minutes when it gave none), and the same attempt starts again
-after it. Stages without an agent go on.
+until the reset time the provider gave, in the session or in the text of its refusal (15 minutes when
+it gave none), and the same attempt starts again after it. Stages without an agent go on.
 
 Each run leaves a hidden marker comment on the issue. Markers make every action safe to repeat: a tick
 that is interrupted, or two runners on the same board, never run the same attempt twice.

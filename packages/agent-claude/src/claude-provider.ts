@@ -26,6 +26,7 @@ import {
   type AgentResult,
 } from '@boardwright/core';
 import { z } from 'zod';
+import { resetTimeIn } from './usage-limit-reset.ts';
 
 /** The tools an implementing agent may use without asking; anything else is denied (`dontAsk`). */
 export const STAGE_TOOLS: readonly string[] = [
@@ -215,6 +216,9 @@ export interface ClaudeProviderOptions {
    * report could not be read; never posted to GitHub.
    */
   readonly diagnostics?: (message: string) => void;
+
+  /** The current time, to read a reset time the provider writes as a wall-clock time; defaults to the system clock. */
+  readonly now?: () => Date;
 }
 
 /** Whether the agent's shell commands run in the SDK's sandbox, the hosts they may reach, and Unix sockets. */
@@ -240,11 +244,14 @@ export class ClaudeAgentProvider implements AgentProvider {
 
   private readonly diagnostics: ((message: string) => void) | undefined;
 
+  private readonly now: () => Date;
+
   constructor(options: ClaudeProviderOptions = {}) {
     this.query = options.query ?? sdkQuery;
     this.environment = options.environment ?? process.env;
     this.sandbox = options.sandbox;
     this.diagnostics = options.diagnostics;
+    this.now = options.now ?? (() => new Date());
   }
 
   /** Runs the session to its result, aborting it when the stage's time runs out. */
@@ -282,7 +289,10 @@ export class ClaudeAgentProvider implements AgentProvider {
       }
 
       return refusal !== undefined && !hasSucceeded(result) ? paused(
-        refusal,
+        this.withResetTime(
+          refusal,
+          resultText(result),
+        ),
         resultText(result),
       ) : toAgentResult(
         result,
@@ -299,12 +309,26 @@ export class ClaudeAgentProvider implements AgentProvider {
       const limit = refusal ?? (USAGE_LIMIT_TEXT.test(message) ? { resetsAt: undefined } : undefined);
 
       return limit === undefined ? failed(`The agent session failed: ${message}`) : paused(
-        limit,
+        this.withResetTime(
+          limit,
+          message,
+        ),
         message,
       );
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** The limit with the reset time its text gives, when the session itself gave none. */
+  private withResetTime(
+    limit: UsageLimit,
+    text: string,
+  ): UsageLimit {
+    return { resetsAt: limit.resetsAt ?? resetTimeIn(
+      text,
+      this.now(),
+    ) };
   }
 
   /** The SDK options of a run; exposed for tests and for reading what a session is allowed to do. */
