@@ -16,3 +16,4 @@ same pull request.
 | [0006](./0006-verify-stage-runs-commands-in-a-sandbox.md) | The verify stage runs the config's commands locally, in a sandbox, and their exit code decides |
 | [0007](./0007-verify-checks-offline-after-a-prepare-phase.md) | The verify check reaches only the local machine; installing goes in a prepare phase (amends 0006) |
 | [0008](./0008-a-usage-limit-pauses-the-run-instead-of-failing-it.md) | A usage limit of the agent's provider pauses the run until its reset; it is not a failed attempt (extends the marker of 0001) |
+| [0009](./0009-conclude-checks-an-umbrella-before-closing-it.md) | A `conclude` stage checks an umbrella's scope against the default branch and closes it only when every criterion is met (proposed) |
