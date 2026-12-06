@@ -30583,6 +30583,155 @@ function messageOf(error62) {
   return error62 instanceof Error ? error62.message : String(error62);
 }
 
+// packages/agent-claude/src/usage-limit-reset.ts
+var RESET_TEXT = /resets (?:(?<month>[a-z]{3}) (?<day>\d{1,2}), )?(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s?(?<meridiem>am|pm) \((?<zone>[\w+-]+(?:\/[\w+-]+)*)\)/iu;
+var MONTHS = [
+  "jan",
+  "feb",
+  "mar",
+  "apr",
+  "may",
+  "jun",
+  "jul",
+  "aug",
+  "sep",
+  "oct",
+  "nov",
+  "dec"
+];
+var HOURS_PER_HALF_DAY = 12;
+var MS_PER_SECOND = 1e3;
+function resetTimeIn(text, now) {
+  const groups = RESET_TEXT.exec(text)?.groups;
+  if (groups?.hour === void 0 || groups.meridiem === void 0 || groups.zone === void 0) {
+    return void 0;
+  }
+  const zone = groups.zone;
+  if (!isKnownZone(zone)) {
+    return void 0;
+  }
+  const time3 = {
+    hour: Number(groups.hour) % HOURS_PER_HALF_DAY + (groups.meridiem.toLowerCase() === "pm" ? HOURS_PER_HALF_DAY : 0),
+    minute: Number(groups.minute ?? 0)
+  };
+  const today = dateIn(
+    zone,
+    now
+  );
+  if (groups.month === void 0 || groups.day === void 0) {
+    return nextAfter(
+      now,
+      (shift) => instantOf(
+        zone,
+        {
+          ...today,
+          day: today.day + shift
+        },
+        time3
+      )
+    );
+  }
+  const month = MONTHS.indexOf(groups.month.toLowerCase());
+  if (month === -1) {
+    return void 0;
+  }
+  const day = Number(groups.day);
+  return nextAfter(
+    now,
+    (shift) => instantOf(
+      zone,
+      {
+        year: today.year + shift,
+        month,
+        day
+      },
+      time3
+    )
+  );
+}
+function nextAfter(now, candidate) {
+  const first = candidate(0);
+  return first.getTime() > now.getTime() ? first : candidate(1);
+}
+function isKnownZone(zone) {
+  try {
+    new Intl.DateTimeFormat(
+      "en-US",
+      { timeZone: zone }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+function wallClockIn(zone, instant) {
+  const parts = new Intl.DateTimeFormat(
+    "en-US",
+    {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric"
+    }
+  ).formatToParts(instant);
+  const part = (type) => Number(parts.find((each) => each.type === type)?.value);
+  return {
+    year: part("year"),
+    month: part("month") - 1,
+    day: part("day"),
+    hour: part("hour"),
+    minute: part("minute"),
+    second: part("second")
+  };
+}
+function dateIn(zone, instant) {
+  const clock = wallClockIn(
+    zone,
+    instant
+  );
+  return {
+    year: clock.year,
+    month: clock.month,
+    day: clock.day
+  };
+}
+function offsetOf(zone, instantMs) {
+  const clock = wallClockIn(
+    zone,
+    new Date(instantMs)
+  );
+  const asUtc = Date.UTC(
+    clock.year,
+    clock.month,
+    clock.day,
+    clock.hour,
+    clock.minute,
+    clock.second
+  );
+  return asUtc - Math.floor(instantMs / MS_PER_SECOND) * MS_PER_SECOND;
+}
+function instantOf(zone, date5, time3) {
+  const asUtc = Date.UTC(
+    date5.year,
+    date5.month,
+    date5.day,
+    time3.hour,
+    time3.minute
+  );
+  const firstGuess = asUtc - offsetOf(
+    zone,
+    asUtc
+  );
+  return new Date(asUtc - offsetOf(
+    zone,
+    firstGuess
+  ));
+}
+
 // packages/agent-claude/src/claude-provider.ts
 var STAGE_TOOLS = [
   "Read",
@@ -30712,11 +30861,13 @@ var ClaudeAgentProvider = class {
   environment;
   sandbox;
   diagnostics;
+  now;
   constructor(options = {}) {
     this.query = options.query ?? sdkQuery;
     this.environment = options.environment ?? process.env;
     this.sandbox = options.sandbox;
     this.diagnostics = options.diagnostics;
+    this.now = options.now ?? (() => /* @__PURE__ */ new Date());
   }
   /** Runs the session to its result, aborting it when the stage's time runs out. */
   async run(request2) {
@@ -30746,7 +30897,10 @@ var ClaudeAgentProvider = class {
         return timedOut(request2);
       }
       return refusal !== void 0 && !hasSucceeded(result) ? paused(
-        refusal,
+        this.withResetTime(
+          refusal,
+          resultText(result)
+        ),
         resultText(result)
       ) : toAgentResult(
         result,
@@ -30761,12 +30915,22 @@ ${finalText.slice(-FINAL_TEXT_TAIL_CHARACTERS)}`)
       }
       const limit = refusal ?? (USAGE_LIMIT_TEXT.test(message) ? { resetsAt: void 0 } : void 0);
       return limit === void 0 ? failed(`The agent session failed: ${message}`) : paused(
-        limit,
+        this.withResetTime(
+          limit,
+          message
+        ),
         message
       );
     } finally {
       clearTimeout(timer);
     }
+  }
+  /** The limit with the reset time its text gives, when the session itself gave none. */
+  withResetTime(limit, text) {
+    return { resetsAt: limit.resetsAt ?? resetTimeIn(
+      text,
+      this.now()
+    ) };
   }
   /** The SDK options of a run; exposed for tests and for reading what a session is allowed to do. */
   optionsFor(request2, abort) {
@@ -31076,11 +31240,11 @@ function mismatchedPaths(error62) {
   ).join(", ");
 }
 var USAGE_LIMIT_TEXT = /you['’]ve (?:hit|reached) your .*limit|out of usage credits/iu;
-var MS_PER_SECOND = 1e3;
+var MS_PER_SECOND2 = 1e3;
 function usageLimitIn(message) {
   if (message.type === "rate_limit_event" && message.rate_limit_info.status === "rejected") {
     const resetsAt = message.rate_limit_info.resetsAt;
-    return { resetsAt: resetsAt === void 0 ? void 0 : new Date(resetsAt * MS_PER_SECOND) };
+    return { resetsAt: resetsAt === void 0 ? void 0 : new Date(resetsAt * MS_PER_SECOND2) };
   }
   if (message.type === "assistant" && message.error === "rate_limit") {
     return { resetsAt: void 0 };
@@ -35794,12 +35958,12 @@ function isUnprocessable(error62) {
 }
 
 // packages/github/src/app-tokens.ts
-var MS_PER_SECOND2 = 1e3;
+var MS_PER_SECOND3 = 1e3;
 var SECONDS_PER_MINUTE = 60;
 var JWT_BACKDATE_SECONDS = 60;
 var JWT_LIFETIME_SECONDS = 540;
 var RENEW_BEFORE_MINUTES = 5;
-var RENEW_BEFORE_MS = RENEW_BEFORE_MINUTES * SECONDS_PER_MINUTE * MS_PER_SECOND2;
+var RENEW_BEFORE_MS = RENEW_BEFORE_MINUTES * SECONDS_PER_MINUTE * MS_PER_SECOND3;
 var GitHubAppTokens = class {
   credentials;
   fetch;
@@ -35899,7 +36063,7 @@ var GitHubAppTokens = class {
   }
 };
 function appJwt(appId, privateKey, now) {
-  const seconds = Math.floor(now.getTime() / MS_PER_SECOND2);
+  const seconds = Math.floor(now.getTime() / MS_PER_SECOND3);
   const unsigned = [
     {
       alg: "RS256",
@@ -38093,7 +38257,7 @@ var TOKEN_VARIABLES2 = [
   "GITHUB_TOKEN",
   "GH_TOKEN"
 ];
-var MS_PER_SECOND3 = 1e3;
+var MS_PER_SECOND4 = 1e3;
 var DEFAULT_INTERVAL_SECONDS = 60;
 var MIN_INTERVAL_SECONDS = 10;
 var DEFAULT_MONITOR_PORT = 4317;
@@ -38389,7 +38553,7 @@ async function run2(environment, options) {
   }
   try {
     await runDaemon({
-      intervalMs: options.intervalSeconds * MS_PER_SECOND3,
+      intervalMs: options.intervalSeconds * MS_PER_SECOND4,
       maxBackoffMs: MAX_BACKOFF_MS,
       signal: environment.shutdownSignal(),
       tick: (pausedUntil) => tick(

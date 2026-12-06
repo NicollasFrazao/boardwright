@@ -943,11 +943,25 @@ describe('ClaudeAgentProvider: a usage limit', () => {
     expect(outcome.summary).toBe(`The provider refused the session for a usage limit: ${limitError.message}`);
   });
 
-  it('pauses without a reset time when only the error text says it', async () => {
+  it('reads the reset time from the error text when only the text says it', async () => {
     const outcome = await new ClaudeAgentProvider({
       query: failingAfter(
         [],
         limitError,
+      ),
+      environment: {},
+      now: () => new Date('2026-12-06T04:05:47Z'),
+    }).run(request());
+
+    expect(outcome.status).toBe('paused');
+    expect(outcome.resumeAt).toEqual(new Date('2026-12-06T16:20:00Z'));
+  });
+
+  it('pauses without a reset time when the error text gives none', async () => {
+    const outcome = await new ClaudeAgentProvider({
+      query: failingAfter(
+        [],
+        new Error('Claude Code returned an error result: You\'ve hit your 5-hour limit'),
       ),
       environment: {},
     }).run(request());
