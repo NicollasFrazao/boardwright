@@ -59,6 +59,11 @@ its output to the agent, whose push is a new head that is reviewed and verified 
 - A failed run goes back to the `when` Status and is retried by the next tick; a blocked or denied run
   goes to the `blocked` Status and waits for a person. When `blocked` is the stage's own `when` Status,
   the card stays and the stage skips it (`awaiting-person`) until a person adds the trigger label again.
+- A refine plan that splits the issue (`split` in the agent's report, two parts or more) makes the
+  pipeline open the sub-issues before it posts the plan: in order, assigned like the issue, linked with
+  GitHub's sub-issues, each saying which one blocks it, none labelled. A part whose title an existing
+  sub-issue already has is not opened again, so a retry finishes a split that failed half way. Implement
+  skips an issue with sub-issues (`has-sub-issues`).
 - A session the provider refuses for a usage limit ends `paused`, with the reset time in the marker
   (`until=`), and does not count as an attempt ([ADR 0008](adr/0008-a-usage-limit-pauses-the-run-instead-of-failing-it.md)).
   The card goes back to the `when` Status, the rest of the tick starts no agent session, and after the

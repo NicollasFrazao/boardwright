@@ -12,6 +12,7 @@ import type {
   Feedback,
   Issue,
   IssueComment,
+  IssueDraft,
   IssueRef,
   LabelActor,
   Logger,
@@ -28,6 +29,7 @@ import type {
   ShellRequest,
   ShellResult,
   StageContext,
+  SubIssue,
   TickDependencies,
   Workspace,
   WorkspacePort,
@@ -251,6 +253,15 @@ export class FakeRepoHost implements RepoHostPort {
     createdAt: string;
   }[]>();
 
+  /** Sub-issues per parent, keyed like the issues; `createIssue` and `addSubIssue` fill it. */
+  readonly subIssues = new Map<string, SubIssue[]>();
+
+  /** Issues the pipeline opened, in order. */
+  readonly createdIssues: IssueDraft[] = [];
+
+  /** The number the next issue the pipeline opens gets. */
+  nextIssueNumber = 500;
+
   /** Called after each comment is stored; a test uses it to play a competing runner. */
   afterComment: ((ref: IssueRef, body: string) => void) | undefined;
 
@@ -381,6 +392,62 @@ export class FakeRepoHost implements RepoHostPort {
       left,
       right,
     ) => left.localeCompare(right)));
+  }
+
+  /** The sub-issues stored for the issue, in order. */
+  listSubIssues(ref: IssueRef): Promise<SubIssue[]> {
+    return Promise.resolve([...(this.subIssues.get(keyOf(ref)) ?? [])]);
+  }
+
+  /** Records the draft and stores it as an open issue with the next number. */
+  createIssue(draft: IssueDraft): Promise<IssueRef> {
+    const ref = {
+      repository: draft.repository,
+      number: this.nextIssueNumber,
+    };
+
+    this.nextIssueNumber += 1;
+    this.createdIssues.push(draft);
+
+    this.issues.set(
+      keyOf(ref),
+      {
+        ref,
+        title: draft.title,
+        body: draft.body,
+        labels: [],
+        isOpen: true,
+        assignees: [...draft.assignees],
+      },
+    );
+
+    return Promise.resolve(ref);
+  }
+
+  /** Appends the stored issue to the parent's sub-issues; rejects when the child was never stored. */
+  addSubIssue(
+    parent: IssueRef,
+    child: IssueRef,
+  ): Promise<void> {
+    const issue = this.issues.get(keyOf(child));
+
+    if (issue === undefined) {
+      return Promise.reject(new Error(`No issue ${keyOf(child)}`));
+    }
+
+    this.subIssues.set(
+      keyOf(parent),
+      [
+        ...this.subIssues.get(keyOf(parent)) ?? [],
+        {
+          ref: child,
+          title: issue.title,
+          isOpen: issue.isOpen,
+        },
+      ],
+    );
+
+    return Promise.resolve();
   }
 
   /** The stored issue; rejects when there is none. */

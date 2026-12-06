@@ -97,6 +97,31 @@ describe('tick: who may start an agent', () => {
     });
   });
 
+  it('never implements an issue with sub-issues: they deliver it, one pull request each', async () => {
+    const world = scenario();
+
+    const child = await world.repoHost.createIssue({
+      repository: ISSUE.repository,
+      title: 'Part 1',
+      body: 'Part of #7.',
+      assignees: [],
+    });
+
+    await world.repoHost.addSubIssue(
+      ISSUE,
+      child,
+    );
+
+    const report = await tick(world.dependencies);
+
+    expect(report.entries[0]?.action).toEqual({
+      kind: 'skip',
+      reason: 'has-sub-issues',
+    });
+
+    expect(world.agent.requests).toEqual([]);
+  });
+
   it('skips a closed issue', async () => {
     const world = scenario();
 

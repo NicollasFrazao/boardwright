@@ -41,7 +41,13 @@ import {
 const NO_PULL_REQUEST = 'no-pull-request';
 
 /** Why a stage does not apply to an item right now. */
-export type StagePrecondition = 'no-pull-request' | 'no-feedback' | 'merge-waiting' | 'merge-not-opted-in' | 'verify-waiting';
+export type StagePrecondition =
+  | 'no-pull-request'
+  | 'no-feedback'
+  | 'merge-waiting'
+  | 'merge-not-opted-in'
+  | 'verify-waiting'
+  | 'has-sub-issues';
 
 /**
  * What the loop needs to know about one stage: when it applies, when its work is already in place, how
@@ -102,7 +108,9 @@ export function handlerFor(
         repairStatus: stage.done.status,
         giveUpStatus: stage.blocked.status,
         holdsBlockedInPlace: stage.blocked.status === stage.when.status,
-        precondition: () => Promise.resolve(undefined),
+
+        // An issue with sub-issues is delivered by them, one pull request each, never as a whole.
+        precondition: async (issue) => (await dependencies.repoHost.listSubIssues(issue.ref)).length > 0 ? 'has-sub-issues' : undefined,
         isResultInPlace: async (issue) => await openPullRequest(issue) !== undefined,
         run: (issue) => runImplementStage(
           dependencies,

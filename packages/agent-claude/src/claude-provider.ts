@@ -169,6 +169,12 @@ const planReport = z.object({
   ]),
   summary: z.string(),
   plan: z.string(),
+
+  // The sub-issues to open instead, in order, when the issue is too large for one pull request.
+  split: z.array(z.object({
+    title: z.string().min(1),
+    body: z.string().min(1),
+  })).optional(),
 });
 
 /** The structured output a planning session must end with. */
@@ -707,6 +713,7 @@ function toPlanResult(
     review: undefined,
     addressedThreadIds: [],
     plan: report.data.status === 'completed' ? report.data.plan : undefined,
+    ...report.data.status === 'completed' && report.data.split !== undefined ? { split: report.data.split } : {},
   };
 }
 

@@ -665,6 +665,39 @@ describe('ClaudeAgentProvider: plan tasks', () => {
     expect(outcome.plan).toBe('## Scope');
   });
 
+  it('returns the split a completed plan proposes, and none when the plan keeps the issue whole', async () => {
+    const split = [
+      {
+        title: 'Part 1',
+        body: 'Scope 1.',
+      },
+      {
+        title: 'Part 2',
+        body: 'Scope 2.',
+      },
+    ];
+
+    expect((await plan({
+      status: 'completed',
+      summary: 'Split.',
+      plan: '## Split',
+      split,
+    })).split).toEqual(split);
+
+    expect((await plan({
+      status: 'completed',
+      summary: 'Planned.',
+      plan: '## Scope',
+    })).split).toBeUndefined();
+
+    expect((await plan({
+      status: 'completed',
+      summary: 'Split.',
+      plan: '## Split',
+      split: [{ title: 'No body' }],
+    })).status).toBe('failed');
+  });
+
   it('carries no plan when blocked, and fails on a malformed report', async () => {
     expect((await plan({
       status: 'blocked',
