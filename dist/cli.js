@@ -37387,7 +37387,7 @@ a:hover { text-decoration: underline; }
 a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .topbar { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 82%, transparent);
   backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
-.topbar-inner, main { max-width: 1180px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
+.topbar-inner, main { max-width: 1680px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
 .topbar-inner { display: flex; align-items: center; gap: 12px; height: 60px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .logo { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--accent), var(--live));
@@ -37468,15 +37468,29 @@ details.panel > summary::-webkit-details-marker { display: none; }
 details.panel > summary .chev { margin-left: auto; color: var(--faint); font-size: 18px; line-height: 1; transition: transform .15s; }
 details.panel[open] > summary .chev { transform: rotate(90deg); }
 details.panel:not([open]) > summary { border-bottom: 0; }
-.timeline { list-style: none; margin: 0; padding: 6px 0; }
-.event { display: grid; grid-template-columns: 76px 10px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 18px; }
-.event .when { color: var(--faint); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: right; }
-.event .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.event .what .stage { color: var(--muted); }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.event { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 10px 18px; border-top: 1px solid var(--line); }
+.event:first-child { border-top: 0; }
+.event:hover { background: var(--surface-2); }
+.event > .dot { margin-top: 6px; }
+.event .body { min-width: 0; }
+.event .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event .meta { color: var(--faint); font-size: 12.5px; margin-top: 2px; }
 .more { display: block; width: 100%; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--accent);
   padding: 11px; font: inherit; font-weight: 600; cursor: pointer; }
 .more:hover { background: var(--surface-2); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); gap: 18px; align-items: start; }
+.side { position: sticky; top: 84px; }
+.side .panel { display: flex; flex-direction: column; max-height: calc(100vh - 108px); margin-bottom: 0; }
+.side .timeline { overflow-y: auto; flex: 1; }
+.side .panel-head { padding-top: 16px; padding-bottom: 16px; }
+.side .event .what { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 footer { color: var(--faint); font-size: 12.5px; text-align: center; margin-top: 8px; }
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; }
+  .side .panel { max-height: none; }
+}
 @media (max-width: 980px) {
   .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -37498,8 +37512,7 @@ footer { color: var(--faint); font-size: 12.5px; text-align: center; margin-top:
   .row .who .title { white-space: normal; }
   .row .cell-muted { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
   .row .cell-muted .sub { display: inline; margin-top: 0; }
-  .event { grid-template-columns: 10px minmax(0, 1fr) auto; padding: 8px 14px; }
-  .event .when { grid-column: 2 / 4; grid-row: 2; text-align: left; margin-top: -6px; }
+  .event { padding: 10px 14px; }
   .board-name { display: none; }
   .panel-head .aside { display: none; }
 }
@@ -37518,6 +37531,8 @@ footer { color: var(--faint); font-size: 12.5px; text-align: center; margin-top:
 </div>
 <main>
   <div class="banner" id="banner" role="alert"></div>
+  <div class="layout">
+  <div class="primary">
   <h1 class="headline" id="headline">Reading the board\u2026</h1>
   <p class="subline" id="subline"></p>
   <section class="kpis" id="kpis" aria-label="Key figures"></section>
@@ -37538,11 +37553,15 @@ footer { color: var(--faint); font-size: 12.5px; text-align: center; margin-top:
     <summary class="panel-head"><span class="dot tone-ok"></span><h2 id="done-title">Done</h2><span class="tally" id="done-count"></span><span class="chev" aria-hidden="true">\u203A</span></summary>
     <ul class="rows" id="done"></ul>
   </details>
+  </div>
+  <aside class="side">
   <section class="panel">
     <div class="panel-head"><span class="dot tone-idle"></span><h2>Recent activity</h2><span class="tally" id="activity-count"></span></div>
     <ol class="timeline" id="activity"></ol>
     <button class="more" id="activity-more" type="button" hidden></button>
   </section>
+  </aside>
+  </div>
   <footer id="footer"></footer>
 </main>
 <script>
@@ -37734,9 +37753,11 @@ function activityRows(runs) {
   return runs.map((run) => {
     const tone = EVENT_TONE[run.event] || "idle";
     const row = element("li", "event");
-    const what = element("span", "what");
-    what.append(issueLink(run.issue), " " + run.title + " ", element("span", "stage", "\xB7 " + run.stage + " \xB7 attempt " + run.attempt));
-    row.append(element("span", "when", ago(run.recordedAt)), element("span", "dot tone-" + tone), what, pill(run.event, tone));
+    const body = element("div", "body");
+    const what = element("div", "what");
+    what.append(issueLink(run.issue), " " + run.title);
+    body.append(what, element("div", "meta", run.stage + " \xB7 attempt " + run.attempt + " \xB7 " + ago(run.recordedAt)));
+    row.append(element("span", "dot tone-" + tone), body, pill(run.event, tone));
     return row;
   });
 }
