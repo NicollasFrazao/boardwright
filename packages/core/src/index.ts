@@ -140,6 +140,14 @@ export {
   runFeedbackStage,
 } from './application/feedback-stage.ts';
 export {
+  concludeMarker,
+  concludePrecondition,
+  runConcludeStage,
+  subIssueSet,
+  tickTaskList,
+  type ConcludePrecondition,
+} from './application/conclude-stage.ts';
+export {
   hasPlan,
   PLAN_MARKER,
   runRefineStage,

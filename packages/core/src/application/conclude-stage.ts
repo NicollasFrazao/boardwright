@@ -20,7 +20,7 @@ const CONCLUDE_MARKER_PREFIX = '<!-- boardwright:conclude v=1 ';
 const CONCLUDE_MARKER = /^<!-- boardwright:conclude v=1 verdict=(?<verdict>met|gaps) set=(?<set>[\d+]*) -->/u;
 
 /** Why the conclude stage does not apply to an issue right now. */
-export type ConcludePrecondition = 'no-sub-issues' | 'sub-issues-open' | 'sub-issues-checked';
+export type ConcludePrecondition = 'sub-issues-open' | 'sub-issues-checked';
 
 /** The verdict of a conclude report. */
 type ConcludeVerdict = 'met' | 'gaps';
@@ -48,18 +48,15 @@ export function subIssueSet(subIssues: readonly SubIssue[]): string {
 }
 
 /**
- * Whether the conclude stage applies: the issue has sub-issues, all of them closed, and no report found
- * gaps in this same set already. A new sub-issue, such as a follow-up, changes the set.
+ * Whether the conclude stage applies: every sub-issue is closed, and no report found gaps in this same set
+ * already. A new sub-issue, such as a follow-up, changes the set. An issue with no sub-issue never gets
+ * here: none carries the trigger label.
  */
 export async function concludePrecondition(
   repoHost: RepoHostPort,
   issue: Issue,
 ): Promise<ConcludePrecondition | undefined> {
   const subIssues = await repoHost.listSubIssues(issue.ref);
-
-  if (subIssues.length === 0) {
-    return 'no-sub-issues';
-  }
 
   if (subIssues.some((subIssue) => subIssue.isOpen)) {
     return 'sub-issues-open';

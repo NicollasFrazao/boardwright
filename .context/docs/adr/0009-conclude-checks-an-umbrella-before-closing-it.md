@@ -1,6 +1,6 @@
 # 0009. A `conclude` stage checks an umbrella's scope against the default branch before closing it
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-06
 - Issue: [#145](https://github.com/NicollasFrazao/boardwright/issues/145)
 - Relates to: [ADR 0001](0001-github-as-the-state-store.md) (a new marker), [ADR 0008](0008-a-usage-limit-pauses-the-run-instead-of-failing-it.md) (pauses apply)
@@ -33,7 +33,8 @@ hand still found a v1 screen with no counterpart.
   - the issue has at least one sub-issue, and every sub-issue is closed;
   - a sub-issue carries the trigger label, added by someone with triage access. The umbrella itself
     needs no label: adding sub-issues already takes that access.
-  - Otherwise the stage skips the item, with `no-sub-issues` or `sub-issues-open`.
+  - Otherwise the stage skips the item: `not-triggered` when no sub-issue carries the label (as when
+    there is none), `sub-issues-open`, or `sub-issues-checked` (below).
 - **The agent task `conclude`:** read-only, on a worktree of the default branch.
   - It is given the umbrella's body and, per sub-issue, its title, body and how it closed (completed or
     not planned).
@@ -49,9 +50,11 @@ hand still found a v1 screen with no counterpart.
     `unclear` never closes the umbrella.
 - **Marker:** the report comment starts with
   `<!-- boardwright:conclude v=1 verdict=met|gaps set=<numbers> -->`, where `set` is the sorted
-  sub-issue numbers joined by `+`. The stage's result is in place while the newest marker's `set` equals
-  the current set of sub-issues, so the same set is never checked twice. A new sub-issue, such as a
-  follow-up, changes the set, and the stage runs again once it closes. The run markers of ADR 0001 count
+  sub-issue numbers joined by `+`. While the newest report found gaps and its `set` equals the current
+  set of sub-issues, the stage skips the item with `sub-issues-checked`, so the same set is never checked
+  twice. A new sub-issue, such as a follow-up, changes the set, and the stage runs again once it closes.
+  A report that met every criterion closed the issue; it is posted before the close, so a close that
+  fails is retried by a new run. The run markers of ADR 0001 count
   the stage's attempts as for any agent stage, and a usage limit pauses it (ADR 0008).
 
 ## Consequences

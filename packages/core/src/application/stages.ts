@@ -58,7 +58,7 @@ export type StagePrecondition =
   | ConcludePrecondition;
 
 /** An issue whose trigger label can release a stage, with its labels. */
-export interface TriggerIssue {
+interface TriggerIssue {
   readonly ref: IssueRef;
   readonly labels: readonly string[];
 }

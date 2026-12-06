@@ -26,6 +26,7 @@ import {
 import {
   ClaudeAgentProvider,
   guardTools,
+  CONCLUDE_REPORT_SCHEMA,
   PLAN_REPORT_SCHEMA,
   REPORT_SCHEMA,
   REVIEW_REPORT_SCHEMA,
@@ -614,6 +615,80 @@ describe('ClaudeAgentProvider: feedback rounds', () => {
       'PRRT_1',
       'PRRT_2',
     ]);
+  });
+});
+
+describe('ClaudeAgentProvider: conclude tasks', () => {
+  it('reads only, with the conclude schema, and returns the check of a completed session', async () => {
+    const criteria = [
+      {
+        criterion: 'The API ships.',
+        verdict: 'met',
+        evidence: 'src/api.ts',
+      },
+    ];
+
+    const followUps = [
+      {
+        title: 'Add the screen',
+        body: 'Scope.',
+      },
+    ];
+
+    const fake = replying([
+      result({
+        structured_output: {
+          status: 'completed',
+          summary: 'Checked.',
+          criteria,
+          followUps,
+        },
+      }),
+    ]);
+
+    const outcome = await new ClaudeAgentProvider({
+      query: fake.query,
+      environment: {},
+    }).run(request({ task: 'conclude' }));
+
+    expect(fake.calls[0]?.options.disallowedTools).toContain('Write');
+
+    expect(fake.calls[0]?.options.outputFormat).toEqual({
+      type: 'json_schema',
+      schema: CONCLUDE_REPORT_SCHEMA,
+    });
+
+    expect(outcome.conclusion).toEqual({
+      criteria,
+      followUps,
+    });
+  });
+
+  it('returns no check for a blocked session, and fails one whose report does not match', async () => {
+    const run = (output: unknown): ReturnType<ClaudeAgentProvider['run']> => new ClaudeAgentProvider({
+      query: replying([result({ structured_output: output })]).query,
+      environment: {},
+    }).run(request({ task: 'conclude' }));
+
+    const blocked = await run({
+      status: 'blocked',
+      summary: 'Which branch?',
+      criteria: [],
+      followUps: [],
+    });
+
+    expect(blocked.status).toBe('blocked');
+    expect(blocked.conclusion).toBeUndefined();
+
+    const unreadable = await run({
+      status: 'completed',
+      summary: 'Checked.',
+      criteria: [{ criterion: 'It works.' }],
+      followUps: [],
+    });
+
+    expect(unreadable.status).toBe('failed');
+    expect(unreadable.summary).toContain('without reporting its check');
   });
 });
 

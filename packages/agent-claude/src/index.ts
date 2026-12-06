@@ -2,6 +2,7 @@ export {
   ClaudeAgentProvider,
   DENIED_TOOLS,
   guardTools,
+  CONCLUDE_REPORT_SCHEMA,
   PLAN_REPORT_SCHEMA,
   REPORT_SCHEMA,
   REVIEW_REPORT_SCHEMA,
