@@ -86,8 +86,10 @@ doing the work twice:
    `when`, not counted as an attempt; until the provider's reset time, no stage starts an agent session
    (`provider-paused`), and the same attempt starts again after it (ADR 0008).
 
-At most `concurrency` runs start per tick; the rest are reported as `deferred`. The stages are planned
-from the last in the config to the first, so a slot goes to the work nearest to done (a merge, a review)
+At most `concurrency` runs start per tick; the rest are reported as `deferred`. The merge stage's policy
+check takes no slot: it is a few reads and at most a merge call, and it runs again on every new head or
+review (#176); the agent stages, the gatekeeper (`mode: agent`) and verify do. The stages are planned
+from the last in the config to the first, so a slot goes to the work nearest to done (a review, a fix)
 before new work starts, and open pull requests do not wait behind every new issue (#172). An error on one item is
 reported for that item and the tick goes on. `tick(dependencies, { dryRun: true })` plans without
 writing anything.

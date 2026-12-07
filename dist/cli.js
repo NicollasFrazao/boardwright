@@ -30109,6 +30109,7 @@ async function handleItem(dependencies, stage2, item, state) {
       "provider-paused",
       void 0
     ).action : planned.plan.action,
+    stage2.config,
     state.slots
   );
   const result = planned.error ?? (state.dryRun ? void 0 : await executeSafely(
@@ -30143,8 +30144,8 @@ async function handleItem(dependencies, stage2, item, state) {
 function needsAgent(action, stage2) {
   return action.kind === "run" && runsAnAgent(stage2);
 }
-function takeSlot(action, slots) {
-  if (action.kind !== "run") {
+function takeSlot(action, stage2, slots) {
+  if (action.kind !== "run" || stage2.id === "merge" && !runsAnAgent(stage2)) {
     return action;
   }
   if (slots.remaining === 0) {
