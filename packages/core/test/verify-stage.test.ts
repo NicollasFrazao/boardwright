@@ -142,8 +142,53 @@ describe('the verify stage', () => {
     expect(comment).toContain('All checks passed.');
     expect(world.workspaces.disposed).toHaveLength(1);
 
+    // The same result, as a check a ruleset can require.
+    expect(world.repoHost.commitStatuses).toEqual([
+      {
+        repository: 'acme/app',
+        sha: HEAD,
+        context: 'boardwright/verify',
+        state: 'success',
+        description: 'make e2e passed',
+      },
+    ]);
+
     // The card stays where it is: the merge stage reads the result.
     expect(world.board.moves).toEqual([]);
+  });
+
+  it('records the result and says why when the commit status cannot be set, and cuts a long status line', async () => {
+    const world = verifyWorld(verifyStage({ run: `make ${'e2e-'.repeat(50)}` }));
+
+    world.shell.result = {
+      exitCode: 2,
+      output: 'FAILED',
+      isTimedOut: false,
+    };
+
+    await tick(world.dependencies);
+
+    const [status] = world.repoHost.commitStatuses;
+
+    expect(status?.state).toBe('failure');
+    expect(status?.description).toHaveLength(140);
+    expect(status?.description.endsWith('…')).toBe(true);
+
+    const denied = verifyWorld();
+
+    denied.repoHost.commitStatusError = new Error('Resource not accessible by integration');
+
+    const report = await tick(denied.dependencies);
+
+    expect(report.entries[0]?.result).toMatchObject({
+      kind: 'completed',
+      outcome: {
+        event: 'succeeded',
+        detail: 'Verified https://github.com/acme/app/pull/9 at abc1234: passed. The boardwright/verify status was not set: Resource not accessible by integration',
+      },
+    });
+
+    expect(parseVerifyMarker(denied.repoHost.bodies(PULL_REQUEST)[0] ?? '')?.result).toBe('passed');
   });
 
   it('records a failure with the end of the output, fenced so the output cannot close the fence', async () => {
@@ -251,6 +296,16 @@ describe('the verify stage', () => {
     expect(parseVerifyMarker(comment)?.result).toBe('failed');
     expect(comment).toContain('`composer install … (prepare)` exited with 1 on abc1234.');
     expect(comment).toContain('Could not resolve host');
+
+    expect(world.repoHost.commitStatuses.map((status) => [
+      status.state,
+      status.description,
+    ])).toEqual([
+      [
+        'failure',
+        'composer install … (prepare) exited with 1',
+      ],
+    ]);
   });
 
   it('times the check out without running it when prepare used the whole limit, and gives the check the network when allowed', async () => {
@@ -355,6 +410,7 @@ describe('the verify stage', () => {
     });
 
     expect(world.repoHost.bodies(PULL_REQUEST)).toEqual([]);
+    expect(world.repoHost.commitStatuses).toEqual([]);
     expect(world.shell.requests).toEqual([]);
     expect(world.workspaces.disposed).toHaveLength(1);
     expect(world.repoHost.bodies(ISSUE).map((body) => parseMarker(body)?.event)).toContain('failed');

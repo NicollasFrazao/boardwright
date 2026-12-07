@@ -29498,6 +29498,8 @@ var STOP_GRACE_CHECKS = 50;
 var START_LOG_LINES = 50;
 var MAX_OUTPUT_CHARACTERS = 12e3;
 var SHORT_SHA_LENGTH = 7;
+var VERIFY_STATUS_CONTEXT = "boardwright/verify";
+var MAX_STATUS_DESCRIPTION_LENGTH = 140;
 var MIN_FENCE_LENGTH = 3;
 var MS_PER_MINUTE2 = 6e4;
 async function runVerifyStage(dependencies, run3) {
@@ -29547,9 +29549,24 @@ async function runVerifyStage(dependencies, run3) {
         timeoutMs: run3.timeoutMs
       })
     );
+    const statusProblem = await setVerifyStatus(
+      dependencies,
+      {
+        repository,
+        sha: pullRequest.headSha,
+        context: VERIFY_STATUS_CONTEXT,
+        state: verdict === "passed" ? "success" : "failure",
+        description: statusDescription({
+          command: command2,
+          result,
+          verdict,
+          timeoutMs: run3.timeoutMs
+        })
+      }
+    );
     return outcome7(
       "succeeded",
-      `Verified ${pullRequest.url} at ${shortSha(pullRequest.headSha)}: ${verdict}.`
+      `Verified ${pullRequest.url} at ${shortSha(pullRequest.headSha)}: ${verdict}.${statusProblem}`
     );
   } finally {
     await dependencies.workspaces.dispose(workspace);
@@ -29678,6 +29695,21 @@ function verifyComment(input2) {
     "",
     "</details>"
   ].join("\n");
+}
+async function setVerifyStatus(dependencies, status) {
+  try {
+    await dependencies.repoHost.setCommitStatus(status);
+    return "";
+  } catch (error62) {
+    return ` The ${status.context} status was not set: ${error62 instanceof Error ? error62.message : String(error62)}`;
+  }
+}
+function statusDescription(input2) {
+  const description = `${input2.command} ${input2.verdict === "passed" ? "passed" : endOf(input2)}`;
+  return description.length > MAX_STATUS_DESCRIPTION_LENGTH ? `${description.slice(
+    0,
+    MAX_STATUS_DESCRIPTION_LENGTH - 1
+  )}\u2026` : description;
 }
 function endOf(input2) {
   if (input2.result.isTimedOut) {
@@ -30732,6 +30764,7 @@ var APP_RECOMMENDED_PERMISSIONS = {
   issues: "write",
   checks: "read"
 };
+var APP_VERIFY_PERMISSIONS = { statuses: "write" };
 var PERMISSION_RANK = {
   read: 1,
   write: 2
@@ -30748,7 +30781,8 @@ async function diagnose(dependencies) {
     if (dependencies.app !== void 0) {
       checks.push(await checkApp(
         dependencies.app,
-        repository
+        repository,
+        recommendedPermissions(dependencies.config)
       ));
     }
   }
@@ -30757,7 +30791,7 @@ async function diagnose(dependencies) {
     hasFailures: checks.some((check3) => check3.status === "fail")
   };
 }
-async function checkApp(app, repository) {
+async function checkApp(app, repository, recommendedLevels) {
   const subject = `${repository} GitHub App`;
   try {
     const installation = await app.installationOf(repository);
@@ -30781,12 +30815,13 @@ async function checkApp(app, repository) {
     }
     const recommended = missingPermissions(
       installation,
-      APP_RECOMMENDED_PERMISSIONS
+      recommendedLevels
     );
+    const forStatus = recommended.includes("statuses: write") ? "the verify stage's commit status (ADR 0006) and " : "";
     return recommended.length > 0 ? check2(
       subject,
       "warn",
-      `The App lacks ${recommended.join(", ")}; add them for the pipeline's comments as the App (ADR 0005).`
+      `The App lacks ${recommended.join(", ")}; add them for ${forStatus}the pipeline's comments as the App (ADR 0005).`
     ) : check2(
       subject,
       "ok",
@@ -30799,6 +30834,12 @@ async function checkApp(app, repository) {
       messageOf(error62)
     );
   }
+}
+function recommendedPermissions(config2) {
+  return config2.stages.some((stage2) => stage2.id === "verify") ? {
+    ...APP_RECOMMENDED_PERMISSIONS,
+    ...APP_VERIFY_PERMISSIONS
+  } : APP_RECOMMENDED_PERMISSIONS;
 }
 function missingPermissions(installation, wanted) {
   return Object.entries(wanted).filter(([
@@ -37136,6 +37177,17 @@ var GitHubRepoHost = class {
       issue_number: ref.number,
       state: "closed",
       state_reason: "completed"
+    });
+  }
+  /** Sets a commit status, as the pipeline's actor: the App needs `statuses: write`. */
+  async setCommitStatus(status) {
+    const client = await this.actorFor(status.repository);
+    await client.rest.repos.createCommitStatus({
+      ...splitRepository(status.repository),
+      sha: status.sha,
+      context: status.context,
+      state: status.state,
+      description: status.description
     });
   }
   /** Opens an issue with its assignees, as the pipeline's actor; resolves its reference. */

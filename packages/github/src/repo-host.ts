@@ -1,5 +1,6 @@
 import type {
   ChecksState,
+  CommitStatus,
   Feedback,
   Issue,
   IssueDraft,
@@ -430,6 +431,19 @@ export class GitHubRepoHost implements RepoHostPort {
       issue_number: ref.number,
       state: 'closed',
       state_reason: 'completed',
+    });
+  }
+
+  /** Sets a commit status, as the pipeline's actor: the App needs `statuses: write`. */
+  async setCommitStatus(status: CommitStatus): Promise<void> {
+    const client = await this.actorFor(status.repository);
+
+    await client.rest.repos.createCommitStatus({
+      ...splitRepository(status.repository),
+      sha: status.sha,
+      context: status.context,
+      state: status.state,
+      description: status.description,
     });
   }
 

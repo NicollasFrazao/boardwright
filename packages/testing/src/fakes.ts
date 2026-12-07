@@ -7,6 +7,7 @@ import type {
   BoardItem,
   BoardPort,
   Clock,
+  CommitStatus,
   ContextProvider,
   ContextSelector,
   Feedback,
@@ -238,6 +239,12 @@ export class FakeRepoHost implements RepoHostPort {
   /** Reviews posted, in order. */
   readonly reviews: ReviewDraft[] = [];
 
+  /** Commit statuses set, in order. */
+  readonly commitStatuses: CommitStatus[] = [];
+
+  /** Why setting a commit status fails, as a repository without the permission answers; `undefined` sets it. */
+  commitStatusError: Error | undefined;
+
   /** Repositories that answer every request with an error. */
   readonly unreachable = new Set<string>();
 
@@ -354,6 +361,17 @@ export class FakeRepoHost implements RepoHostPort {
   /** Records the review. */
   submitReview(review: ReviewDraft): Promise<void> {
     this.reviews.push(review);
+
+    return Promise.resolve();
+  }
+
+  /** Records the status, or rejects with `commitStatusError`. */
+  setCommitStatus(status: CommitStatus): Promise<void> {
+    if (this.commitStatusError !== undefined) {
+      return Promise.reject(this.commitStatusError);
+    }
+
+    this.commitStatuses.push(status);
 
     return Promise.resolve();
   }
