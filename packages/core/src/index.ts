@@ -28,6 +28,7 @@ export {
 } from './domain/run-decision.ts';
 export {
   formatMarker,
+  markersOfRound,
   parseMarker,
   readMarkers,
   type RecordedMarker,

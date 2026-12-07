@@ -88,6 +88,13 @@ export interface StageHandler {
    * stage takes it from a sub-issue, since an umbrella issue itself is never released.
    */
   readonly triggerIssues?: (issue: Issue) => Promise<readonly TriggerIssue[]>;
+
+  /**
+   * The round the stage's attempts count in, when they do not count over the issue's whole life: the head
+   * commit of the pull request the review stage reviews. A new head starts over from attempt 1, and the
+   * markers record their head (#161).
+   */
+  readonly roundOf?: (issue: Issue) => Promise<string | undefined>;
   precondition(issue: Issue): Promise<StagePrecondition | undefined>;
 
   /** Whether the result of the last successful run still stands (an open pull request, a review of the head). */
@@ -151,6 +158,7 @@ export function handlerFor(
         repairStatus: undefined,
         giveUpStatus: undefined,
         holdsBlockedInPlace: false,
+        roundOf: async (issue) => (await openPullRequest(issue))?.headSha,
         precondition: async (issue) => await openPullRequest(issue) === undefined ? NO_PULL_REQUEST : undefined,
         isResultInPlace: async (issue) => {
           const pullRequest = await openPullRequest(issue);

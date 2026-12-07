@@ -13,6 +13,7 @@ import {
 } from '../domain/run-decision.ts';
 import {
   formatMarker,
+  markersOfRound,
   readMarkers,
   type RunMarker,
 } from '../domain/run-marker.ts';
@@ -152,6 +153,9 @@ interface Plan {
 
   /** The provider's pause this item's markers recorded, still in force. */
   readonly pausedUntil?: Date;
+
+  /** The round the stage's attempts count in (a pull request's head), when the stage has rounds. */
+  readonly round?: string;
 }
 
 /** What the items of one tick share: the run slots left and the provider's pause. */
@@ -323,6 +327,7 @@ async function handleItem(
     {
       action,
       issue: planned.plan.issue,
+      ...planned.plan.round === undefined ? {} : { round: planned.plan.round },
     },
   ));
 
@@ -444,9 +449,14 @@ async function planItem(
     );
   }
 
-  const markers = readMarkers(
-    await repoHost.listComments(item.issue),
-    stage.config.id,
+  const round = await stage.handler.roundOf?.(issue);
+
+  const markers = markersOfRound(
+    readMarkers(
+      await repoHost.listComments(item.issue),
+      stage.config.id,
+    ),
+    round,
   );
 
   const decision = decideRun(
@@ -472,6 +482,7 @@ async function planItem(
     ),
     issue,
     ...decision.kind === 'paused' ? { pausedUntil: decision.until } : {},
+    ...round === undefined ? {} : { round },
   };
 }
 
@@ -650,7 +661,10 @@ async function execute(
         dependencies,
         stage,
         item,
-        action.attempts,
+        {
+          attempts: action.attempts,
+          round: plan.round,
+        },
       );
 
       return { kind: 'applied' };
@@ -662,6 +676,7 @@ async function execute(
         {
           attempt: action.attempt,
           issue: plan.issue,
+          round: plan.round,
         },
       );
   }
@@ -671,9 +686,14 @@ async function giveUp(
   dependencies: TickDependencies,
   stage: StageInTick,
   item: BoardItem,
-  attempts: number,
+  last: {
+    readonly attempts: number;
+    readonly round: string | undefined;
+  },
 ): Promise<void> {
   const stageId = stage.config.id;
+  const attempts = last.attempts;
+  const retry = last.round === undefined ? 'delete this comment' : 'push a new commit to the pull request';
 
   await dependencies.repoHost.addComment(
     item.issue,
@@ -683,8 +703,9 @@ async function giveUp(
         runId: dependencies.runIds.next(),
         attempt: attempts,
         event: 'gave-up',
+        ...last.round === undefined ? {} : { head: last.round },
       },
-      `Gave up on the ${stageId} stage after ${attempts} attempts; a person needs to look at this issue. To let the pipeline try again, delete this comment.`,
+      `Gave up on the ${stageId} stage after ${attempts} attempts; a person needs to look at this issue. To let the pipeline try again, ${retry}.`,
     ),
   );
 
@@ -702,6 +723,7 @@ async function runStage(
   run: {
     readonly attempt: number;
     readonly issue: Issue | undefined;
+    readonly round: string | undefined;
   },
 ): Promise<ExecutionResult> {
   const stageId = stage.config.id;
@@ -712,6 +734,7 @@ async function runStage(
     runId: dependencies.runIds.next(),
     attempt: run.attempt,
     event: 'started',
+    ...run.round === undefined ? {} : { head: run.round },
   };
 
   await dependencies.repoHost.addComment(
@@ -722,9 +745,12 @@ async function runStage(
     ),
   );
 
-  const markers = readMarkers(
-    await dependencies.repoHost.listComments(item.issue),
-    stageId,
+  const markers = markersOfRound(
+    readMarkers(
+      await dependencies.repoHost.listComments(item.issue),
+      stageId,
+    ),
+    run.round,
   );
 
   if (!isClaimWinner(
