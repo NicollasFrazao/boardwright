@@ -27864,7 +27864,7 @@ function buildFeedbackPrompt(input2) {
     "",
     "## Rules",
     "",
-    "1. Fix what the review threads, the failing checks and a failed verify below point at, and nothing else.",
+    "1. Fix what the review threads, the review asking for changes, the failing checks and a failed verify below point at, and nothing else.",
     "2. Run the repository's local quality gate and fix every finding before you finish.",
     `3. Commit on \`${workspace.branch}\`. Do not push, do not rewrite history and do not reply on GitHub: the pipeline checks your commits, pushes them and resolves the threads you addressed.`,
     `4. Never change these paths; a change to any of them discards the run: ${deniedPaths}.`,
@@ -27885,6 +27885,10 @@ function buildFeedbackPrompt(input2) {
       "Failing checks:",
       ...checks
     ] : [],
+    ...feedback.reviewChanges === void 0 ? [] : [
+      "The pipeline's review of this head asks for changes; its findings are below, including line comments GitHub could not place on the diff:",
+      fenced(feedback.reviewChanges)
+    ],
     ...feedback.verifyFailure === void 0 ? [] : [
       "The verify stage ran the repository's check against the running application, and it failed:",
       fenced(feedback.verifyFailure)
@@ -28372,7 +28376,7 @@ async function attempt(pass, run3) {
 
 // packages/core/src/application/feedback-stage.ts
 function hasFeedback(feedback) {
-  return feedback.threads.length > 0 || feedback.failingChecks.length > 0 || feedback.verifyFailure !== void 0;
+  return feedback.threads.length > 0 || feedback.failingChecks.length > 0 || feedback.verifyFailure !== void 0 || feedback.reviewChanges !== void 0;
 }
 async function runFeedbackStage(dependencies, run3) {
   const repository = run3.issue.ref.repository;
@@ -36777,6 +36781,7 @@ var FEEDBACK_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       headRefOid
       comments(last: 50) { nodes { body author { login } } }
+      reviews(last: 20) { nodes { body author { login } commit { oid } } }
       reviewThreads(first: 100) {
         nodes { id isResolved path line comments(last: 1) { nodes { body } } }
       }
@@ -37201,8 +37206,13 @@ var GitHubRepoHost = class {
       pullRequest.comments.nodes,
       pullRequest.headRefOid
     );
+    const reviewChanges = pullRequest === void 0 || pullRequest === null ? void 0 : await this.changesRequestedAt(
+      pullRequest.reviews.nodes,
+      pullRequest.headRefOid
+    );
     return {
       ...verify?.marker.result === "failed" ? { verifyFailure: verify.body } : {},
+      ...reviewChanges === void 0 ? {} : { reviewChanges },
       threads: (pullRequest?.reviewThreads.nodes ?? []).filter((thread) => !thread.isResolved).map((thread) => ({
         id: thread.id,
         path: thread.path,
@@ -37211,6 +37221,15 @@ var GitHubRepoHost = class {
       })),
       failingChecks: contexts.flatMap((context) => failingCheckName(context))
     };
+  }
+  /** The body of the pipeline's newest review of the head commit when its verdict is `changes`. */
+  async changesRequestedAt(reviews, headSha) {
+    const ours = await this.byPipeline(
+      reviews,
+      (review) => review.author?.login
+    );
+    const newest = ours.findLast((review) => review.commit?.oid === headSha && parseReviewMarker(review.body)?.headSha === headSha);
+    return newest !== void 0 && parseReviewMarker(newest.body)?.verdict === "changes" ? newest.body : void 0;
   }
   /** Marks a review thread resolved. */
   async resolveThread(repository, threadId) {

@@ -37,7 +37,7 @@ access to the repository) and moving its card to the Status a stage starts from.
 | `implement` | Ready | In Progress | In review | Todo | Works on its own branch and opens a pull request that closes the issue, assigned to the issue's assignees. Skips an issue with sub-issues (`has-sub-issues`): they deliver it |
 | `conclude` (optional) | In Progress | — | Done | In review | Once every sub-issue of an umbrella issue is closed and one carries the trigger label, checks each criterion of the umbrella against the default branch. Closes it only when all are met; otherwise posts the gaps and suggested follow-ups, and opens nothing ([ADR 0009](.context/docs/adr/0009-conclude-checks-an-umbrella-before-closing-it.md)) |
 | `review` | In review | — | — | — | Reviews each new head of the pull request; comments only, unless `approve` is on |
-| `address-feedback` | In review | — | — | — | Pushes fixes for unresolved review threads and failing checks, then the pipeline resolves the threads it addressed |
+| `address-feedback` | In review | — | — | — | Pushes fixes for unresolved review threads, failing checks and the pipeline's change request on the head, then the pipeline resolves the threads it addressed |
 | `merge` (opt-in) | In review | — | — | — | No agent by default: a deterministic policy merges through native auto-merge |
 
 The card reaches Done the way it does today: your board's automation moves it when the pull request is

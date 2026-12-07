@@ -135,6 +135,12 @@ export interface Feedback {
 
   /** The pipeline's verify comment on the head commit when it failed, with the command's output; absent otherwise. */
   readonly verifyFailure?: string;
+
+  /**
+   * The body of the pipeline's newest review of the head commit when it asks for changes; absent otherwise.
+   * Findings GitHub could not place on the diff live only there, never in a thread.
+   */
+  readonly reviewChanges?: string;
 }
 
 /** What the review stage posts on a pull request: a review that comments, never one that approves. */

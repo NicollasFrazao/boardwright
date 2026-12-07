@@ -32,6 +32,7 @@ const FEEDBACK_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       headRefOid
       comments(last: 50) { nodes { body author { login } } }
+      reviews(last: 20) { nodes { body author { login } commit { oid } } }
       reviewThreads(first: 100) {
         nodes { id isResolved path line comments(last: 1) { nodes { body } } }
       }
@@ -87,11 +88,19 @@ interface ConversationComment {
   readonly author: { readonly login: string } | null;
 }
 
+/** A review as the feedback query reads it. */
+interface FeedbackReview {
+  readonly body: string;
+  readonly author: { readonly login: string } | null;
+  readonly commit: { readonly oid: string } | null;
+}
+
 interface FeedbackQuery {
   readonly repository: {
     readonly pullRequest: {
       readonly headRefOid: string;
       readonly comments: { readonly nodes: readonly ConversationComment[] };
+      readonly reviews: { readonly nodes: readonly FeedbackReview[] };
       readonly reviewThreads: {
         readonly nodes: readonly {
           readonly id: string;
@@ -691,8 +700,14 @@ export class GitHubRepoHost implements RepoHostPort {
       pullRequest.headRefOid,
     );
 
+    const reviewChanges = pullRequest === undefined || pullRequest === null ? undefined : await this.changesRequestedAt(
+      pullRequest.reviews.nodes,
+      pullRequest.headRefOid,
+    );
+
     return {
       ...verify?.marker.result === 'failed' ? { verifyFailure: verify.body } : {},
+      ...reviewChanges === undefined ? {} : { reviewChanges },
       threads: (pullRequest?.reviewThreads.nodes ?? [])
         .filter((thread) => !thread.isResolved)
         .map((thread) => ({
@@ -703,6 +718,22 @@ export class GitHubRepoHost implements RepoHostPort {
         })),
       failingChecks: contexts.flatMap((context) => failingCheckName(context)),
     };
+  }
+
+  /** The body of the pipeline's newest review of the head commit when its verdict is `changes`. */
+  private async changesRequestedAt(
+    reviews: readonly FeedbackReview[],
+    headSha: string,
+  ): Promise<string | undefined> {
+    const ours = await this.byPipeline(
+      reviews,
+      (review) => review.author?.login,
+    );
+
+    const newest = ours.findLast((review) => review.commit?.oid === headSha
+      && parseReviewMarker(review.body)?.headSha === headSha);
+
+    return newest !== undefined && parseReviewMarker(newest.body)?.verdict === 'changes' ? newest.body : undefined;
   }
 
   /** Marks a review thread resolved. */
