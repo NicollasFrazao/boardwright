@@ -30036,7 +30036,7 @@ async function tick(dependencies, options = { dryRun: false }) {
       state.pause
     )
   };
-  for (const config2 of dependencies.config.stages) {
+  for (const config2 of [...dependencies.config.stages].reverse()) {
     const stage2 = {
       config: config2,
       handler: handlerFor(

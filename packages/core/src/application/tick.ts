@@ -175,11 +175,13 @@ interface StageInTick {
 
 /**
  * One pass of the reconciliation loop: board hygiene first, when the config turns it on, then, for each
- * stage, the items in its `when` Status are planned and, unless it is a dry run, acted on.
+ * stage from the last to the first, the items in its `when` Status are planned and, unless it is a dry
+ * run, acted on.
  *
  * @remarks
- * Every action is safe to repeat. At most `concurrency` runs start per tick; the rest are reported as
- * deferred and picked up by a later tick. A failure on one item is reported and does not stop the others.
+ * Every action is safe to repeat. At most `concurrency` runs start per tick, and the stages are planned from
+ * the last in the config to the first, so the slots go to the work nearest to done; the rest are reported
+ * as deferred and picked up by a later tick. A failure on one item is reported and does not stop the others.
  * Once the provider refuses a run for a usage limit, no other agent session starts until its reset time;
  * stages without an agent go on.
  */
@@ -214,7 +216,9 @@ export async function tick(
     ),
   };
 
-  for (const config of dependencies.config.stages) {
+  // From the last stage to the first: a slot goes to the work nearest to done before new work starts, so
+  // reviews and merges do not wait behind every new issue (#172).
+  for (const config of [...dependencies.config.stages].reverse()) {
     const stage = {
       config,
       handler: handlerFor(

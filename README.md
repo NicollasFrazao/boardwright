@@ -178,7 +178,7 @@ repositories:                    # required: the only repositories the pipeline 
 trigger:
   label: boardwright:agent       # an issue enters the pipeline only with this label...
   requireTriage: true            # ...added by someone with triage access or more
-concurrency: 1                   # agent runs one tick may start; the rest wait for the next tick
+concurrency: 1                   # runs one tick may start, the stages nearest to done first; the rest wait for the next tick
 provider:
   name: claude
   # model: claude-opus-5-5       # default: the Agent SDK's own
