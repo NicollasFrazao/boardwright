@@ -7589,7 +7589,7 @@ function latestRun(markers) {
 
 // packages/core/src/domain/run-marker.ts
 var MARKER_VERSION = 1;
-var MARKER_PATTERN = /<!-- boardwright:run v=(?<version>\d+) stage=(?<stage>[a-z-]+) run=(?<runId>[\w-]+) attempt=(?<attempt>\d+) event=(?<event>[a-z-]+)(?: until=(?<until>[\dTZ:.-]+))? -->/u;
+var MARKER_PATTERN = /<!-- boardwright:run v=(?<version>\d+) stage=(?<stage>[a-z-]+) run=(?<runId>[\w-]+) attempt=(?<attempt>\d+) event=(?<event>[a-z-]+)(?: until=(?<until>[\dTZ:.-]+))?(?: head=(?<head>[\da-f]{7,40}))? -->/u;
 var RUN_EVENTS = /* @__PURE__ */ new Set([
   "started",
   "succeeded",
@@ -7604,7 +7604,8 @@ function isRunEvent(value) {
 }
 function formatMarker(marker) {
   const until = marker.until === void 0 ? "" : ` until=${marker.until.toISOString()}`;
-  return `<!-- boardwright:run v=${MARKER_VERSION} stage=${marker.stage} run=${marker.runId} attempt=${marker.attempt} event=${marker.event}${until} -->`;
+  const head = marker.head === void 0 ? "" : ` head=${marker.head}`;
+  return `<!-- boardwright:run v=${MARKER_VERSION} stage=${marker.stage} run=${marker.runId} attempt=${marker.attempt} event=${marker.event}${until}${head} -->`;
 }
 function parseMarker(body) {
   const groups = MARKER_PATTERN.exec(body)?.groups;
@@ -7617,8 +7618,12 @@ function parseMarker(body) {
     runId: groups.runId,
     attempt: Number(groups.attempt),
     event: groups.event,
-    ...until !== void 0 && !Number.isNaN(until.getTime()) ? { until } : {}
+    ...until !== void 0 && !Number.isNaN(until.getTime()) ? { until } : {},
+    ...groups.head === void 0 ? {} : { head: groups.head }
   };
+}
+function markersOfRound(markers, head) {
+  return head === void 0 ? [...markers] : markers.filter((marker) => marker.head === head);
 }
 function readMarkers(comments, stage2) {
   const markers = [];
@@ -29701,6 +29706,7 @@ function handlerFor(dependencies, stage2) {
         repairStatus: void 0,
         giveUpStatus: void 0,
         holdsBlockedInPlace: false,
+        roundOf: async (issue2) => (await openPullRequest(issue2))?.headSha,
         precondition: async (issue2) => await openPullRequest(issue2) === void 0 ? NO_PULL_REQUEST : void 0,
         isResultInPlace: async (issue2) => {
           const pullRequest = await openPullRequest(issue2);
@@ -30020,7 +30026,8 @@ async function handleItem(dependencies, stage2, item, state) {
     item,
     {
       action,
-      issue: planned.plan.issue
+      issue: planned.plan.issue,
+      ...planned.plan.round === void 0 ? {} : { round: planned.plan.round }
     }
   ));
   const entry = {
@@ -30109,9 +30116,13 @@ async function planItem(dependencies, stage2, item) {
       issue2
     );
   }
-  const markers = readMarkers(
-    await repoHost.listComments(item.issue),
-    stage2.config.id
+  const round = await stage2.handler.roundOf?.(issue2);
+  const markers = markersOfRound(
+    readMarkers(
+      await repoHost.listComments(item.issue),
+      stage2.config.id
+    ),
+    round
   );
   const decision = decideRun(
     markers,
@@ -30134,7 +30145,8 @@ async function planItem(dependencies, stage2, item) {
       stage2.handler
     ),
     issue: issue2,
-    ...decision.kind === "paused" ? { pausedUntil: decision.until } : {}
+    ...decision.kind === "paused" ? { pausedUntil: decision.until } : {},
+    ...round === void 0 ? {} : { round }
   };
 }
 async function checkTrigger(dependencies, issue2, handler2) {
@@ -30261,7 +30273,10 @@ async function execute(dependencies, stage2, item, plan) {
         dependencies,
         stage2,
         item,
-        action.attempts
+        {
+          attempts: action.attempts,
+          round: plan.round
+        }
       );
       return { kind: "applied" };
     case "run":
@@ -30271,13 +30286,16 @@ async function execute(dependencies, stage2, item, plan) {
         item,
         {
           attempt: action.attempt,
-          issue: plan.issue
+          issue: plan.issue,
+          round: plan.round
         }
       );
   }
 }
-async function giveUp(dependencies, stage2, item, attempts) {
+async function giveUp(dependencies, stage2, item, last) {
   const stageId = stage2.config.id;
+  const attempts = last.attempts;
+  const retry = last.round === void 0 ? "delete this comment" : "push a new commit to the pull request";
   await dependencies.repoHost.addComment(
     item.issue,
     markerComment(
@@ -30285,9 +30303,10 @@ async function giveUp(dependencies, stage2, item, attempts) {
         stage: stageId,
         runId: dependencies.runIds.next(),
         attempt: attempts,
-        event: "gave-up"
+        event: "gave-up",
+        ...last.round === void 0 ? {} : { head: last.round }
       },
-      `Gave up on the ${stageId} stage after ${attempts} attempts; a person needs to look at this issue. To let the pipeline try again, delete this comment.`
+      `Gave up on the ${stageId} stage after ${attempts} attempts; a person needs to look at this issue. To let the pipeline try again, ${retry}.`
     )
   );
   await moveTo(
@@ -30303,7 +30322,8 @@ async function runStage(dependencies, stage2, item, run3) {
     stage: stageId,
     runId: dependencies.runIds.next(),
     attempt: run3.attempt,
-    event: "started"
+    event: "started",
+    ...run3.round === void 0 ? {} : { head: run3.round }
   };
   await dependencies.repoHost.addComment(
     item.issue,
@@ -30312,9 +30332,12 @@ async function runStage(dependencies, stage2, item, run3) {
       `Started attempt ${run3.attempt} of the ${stageId} stage.`
     )
   );
-  const markers = readMarkers(
-    await dependencies.repoHost.listComments(item.issue),
-    stageId
+  const markers = markersOfRound(
+    readMarkers(
+      await dependencies.repoHost.listComments(item.issue),
+      stageId
+    ),
+    run3.round
   );
   if (!isClaimWinner(
     markers,

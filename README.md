@@ -44,7 +44,8 @@ The card reaches Done the way it does today: your board's automation moves it wh
 merged. A failed run is retried on a later tick, up to `maxAttempts`; then the pipeline gives up and
 comments on the issue (and moves the card to Todo for `refine` and `implement`, to In review for
 `conclude`). Deleting that comment
-lets it try again.
+lets it try again. `review` counts its attempts per head of the pull request, so a new push is
+reviewed from attempt 1 even after it gave up on the last head.
 
 When refine finds an issue too large for one pull request, its plan says how to split it, and the pipeline
 opens the sub-issues in order: each one is assigned like the issue, linked as its sub-issue, says which
@@ -200,7 +201,7 @@ guardRails:
     - '**/*.key'
   maxTurns: 80                   # per run
   timeoutMinutes: 60             # per run
-  maxAttempts: 3                 # per stage and issue, before the pipeline gives up
+  maxAttempts: 3                 # per stage and issue (review: per head), before the pipeline gives up
 board:                           # board hygiene, before the stages; every part off by default
   addNewIssues: false            # add the open issues created in the last newIssueWindowDays
   newIssueWindowDays: 2
