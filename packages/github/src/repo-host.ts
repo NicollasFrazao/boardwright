@@ -31,6 +31,7 @@ const FEEDBACK_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       headRefOid
+      mergeable
       comments(last: 50) { nodes { body author { login } } }
       reviews(last: 20) { nodes { body author { login } commit { oid } } }
       reviewThreads(first: 100) {
@@ -99,6 +100,7 @@ interface FeedbackQuery {
   readonly repository: {
     readonly pullRequest: {
       readonly headRefOid: string;
+      readonly mergeable: string;
       readonly comments: { readonly nodes: readonly ConversationComment[] };
       readonly reviews: { readonly nodes: readonly FeedbackReview[] };
       readonly reviewThreads: {
@@ -708,6 +710,7 @@ export class GitHubRepoHost implements RepoHostPort {
     return {
       ...verify?.marker.result === 'failed' ? { verifyFailure: verify.body } : {},
       ...reviewChanges === undefined ? {} : { reviewChanges },
+      ...pullRequest?.mergeable === 'CONFLICTING' ? { conflicting: true } : {},
       threads: (pullRequest?.reviewThreads.nodes ?? [])
         .filter((thread) => !thread.isResolved)
         .map((thread) => ({

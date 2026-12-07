@@ -938,6 +938,7 @@ describe('GitHubRepoHost: feedback', () => {
     } = hostWith([
       feedbackRoute({
         headRefOid: 'abc1234',
+        mergeable: 'CONFLICTING',
         comments: {
           nodes: [
             {
@@ -1039,6 +1040,7 @@ describe('GitHubRepoHost: feedback', () => {
     )).toEqual({
       verifyFailure: '<!-- boardwright:verify v=1 result=failed head=abc1234 -->\n`make e2e` exited with 2.',
       reviewChanges: '<!-- boardwright:review v=1 verdict=changes head=abc1234 -->\nRefuse a `/` in room names.',
+      conflicting: true,
       threads: [
         {
           id: 'PRRT_1',
