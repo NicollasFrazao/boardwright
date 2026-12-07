@@ -137,7 +137,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7          # the repository that holds pipeline.config.yml
-      - uses: NicollasFrazao/boardwright@<commit sha of v0.1.18>   # pin by commit, not by tag
+      - uses: NicollasFrazao/boardwright@<commit sha of v0.1.19>   # pin by commit, not by tag
         with:
           github-token: ${{ secrets.BOARDWRIGHT_GITHUB_TOKEN }}
           # merge-token: ${{ secrets.BOARDWRIGHT_MERGE_TOKEN }}  # only with a merge stage
