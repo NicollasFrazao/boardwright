@@ -69,7 +69,7 @@ doing the work twice:
 1. Read the board and, when the config turns it on, tidy it (`application/board-hygiene.ts`, rules in
    `domain/board-hygiene.ts`): add new issues, fill inferred fields, move parents whose sub-issues
    started. Each change is checked against the board as read, so a repeated tick does nothing; if
-   anything changed, the board is read again. Then, for each stage, take the items in its `when` Status.
+   anything changed, the board is read again. Then, for each stage from the last to the first, take the items in its `when` Status.
 2. Plan each item (`packages/core/src/application/tick.ts`): repository allowlist, open issue, trigger
    label added by someone with triage, then the markers decide (`domain/run-decision.ts`): start an
    attempt, wait for a run in flight, repair the Status after a success, or give up.
@@ -86,7 +86,9 @@ doing the work twice:
    `when`, not counted as an attempt; until the provider's reset time, no stage starts an agent session
    (`provider-paused`), and the same attempt starts again after it (ADR 0008).
 
-At most `concurrency` runs start per tick; the rest are reported as `deferred`. An error on one item is
+At most `concurrency` runs start per tick; the rest are reported as `deferred`. The stages are planned
+from the last in the config to the first, so a slot goes to the work nearest to done (a merge, a review)
+before new work starts, and open pull requests do not wait behind every new issue (#172). An error on one item is
 reported for that item and the tick goes on. `tick(dependencies, { dryRun: true })` plans without
 writing anything.
 
