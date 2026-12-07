@@ -141,6 +141,9 @@ export interface Feedback {
    * Findings GitHub could not place on the diff live only there, never in a thread.
    */
   readonly reviewChanges?: string;
+
+  /** Set when the pull request conflicts with its base branch, so the branch needs the base merged in. */
+  readonly conflicting?: true;
 }
 
 /** What the review stage posts on a pull request: a review that comments, never one that approves. */
@@ -276,6 +279,15 @@ export interface WorkspacePort {
 
   /** Whether the run committed anything: commits after `startSha`. */
   hasCommits(workspace: Workspace): Promise<boolean>;
+
+  /**
+   * Merges `origin/<base>` into the branch, never rebasing: a clean merge is committed, a conflicting one is
+   * left in progress. Resolves the paths still in conflict; empty when the merge was clean.
+   */
+  mergeBase(workspace: Workspace): Promise<string[]>;
+
+  /** Which of `paths` still hold a conflict: unmerged in the index, or with a conflict marker in a line. */
+  unresolvedConflicts(workspace: Workspace, paths: readonly string[]): Promise<string[]>;
 
   /** Pushes the branch without force. */
   push(workspace: Workspace): Promise<void>;

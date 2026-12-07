@@ -777,6 +777,8 @@ function dryRunAdapters(): AgentAdapters {
       prepare: unavailable,
       changedPaths: unavailable,
       hasCommits: unavailable,
+      mergeBase: unavailable,
+      unresolvedConflicts: unavailable,
       push: unavailable,
       dispose: unavailable,
     },

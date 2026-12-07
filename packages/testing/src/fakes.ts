@@ -606,6 +606,30 @@ export class FakeWorkspaces implements WorkspacePort {
 
   readonly disposed: Workspace[] = [];
 
+  /** The paths `mergeBase` leaves in conflict; a test sets them to play a conflicting base. */
+  conflicts: string[] = [];
+
+  /** The paths `unresolvedConflicts` reports; a test sets them to play an agent that left markers. */
+  leftover: string[] = [];
+
+  /** The worktrees the base was merged into. */
+  readonly merged: Workspace[] = [];
+
+  /** Records the merge and answers with the conflicts the test set. */
+  mergeBase(workspace: Workspace): Promise<string[]> {
+    this.merged.push(workspace);
+
+    return Promise.resolve([...this.conflicts]);
+  }
+
+  /** The asked paths that the test listed in `leftover`. */
+  unresolvedConflicts(
+    _workspace: Workspace,
+    paths: readonly string[],
+  ): Promise<string[]> {
+    return Promise.resolve(paths.filter((path) => this.leftover.includes(path)));
+  }
+
   /** The value the test set in `committed`. */
   hasCommits(): Promise<boolean> {
     return Promise.resolve(this.committed);
