@@ -27,7 +27,10 @@ hand still found a v1 screen with no counterpart.
 
 - **Stage `conclude`** (config `stages: [{ id: conclude }]`):
   - `when` defaults to In Progress, where `followSubIssues` puts an umbrella;
-  - `done` defaults to Done, and `blocked` to Todo;
+  - `done` defaults to Done, and `blocked` to In review: every stage that starts from In review needs a
+    pull request, which an umbrella never has, so nothing acts on the card while a person reads the
+    report. Todo would collide with a refine stage that starts from Todo, and says "not started" of an
+    umbrella that is mostly delivered;
   - context phase `V`, agent `code-reviewer`.
 - **When it runs (deterministic):**
   - the issue has at least one sub-issue, and every sub-issue is closed;
@@ -52,7 +55,9 @@ hand still found a v1 screen with no counterpart.
   `<!-- boardwright:conclude v=1 verdict=met|gaps set=<numbers> -->`, where `set` is the sorted
   sub-issue numbers joined by `+`. While the newest report found gaps and its `set` equals the current
   set of sub-issues, the stage skips the item with `sub-issues-checked`, so the same set is never checked
-  twice. A new sub-issue, such as a follow-up, changes the set, and the stage runs again once it closes.
+  twice. A new sub-issue, such as a follow-up, changes the set, and the stage runs again once it closes:
+  with `board.followSubIssues`, a parent in the conclude stage's `blocked` Status counts as not started,
+  so the follow-up starting brings the umbrella back to In Progress (#153).
   A report that met every criterion closed the issue; it is posted before the close, so a close that
   fails is retried by a new run. The run markers of ADR 0001 count
   the stage's attempts as for any agent stage, and a usage limit pauses it (ADR 0008).

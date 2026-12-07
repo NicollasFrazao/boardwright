@@ -69,7 +69,9 @@ its output to the agent, whose push is a new head that is reviewed and verified 
   is released by the trigger label on a sub-issue, skips while one is open (`sub-issues-open`), and closes
   the umbrella only when every criterion is met; gaps go to a person in a report, with suggested
   follow-ups the pipeline never opens. A new sub-issue changes the checked set, so the stage runs again
-  once it closes; the same set is not checked twice (`sub-issues-checked`).
+  once it closes; the same set is not checked twice (`sub-issues-checked`). Gaps park the card in
+  `blocked` (default In review), and `board.followSubIssues` brings it back to In Progress when a
+  sub-issue starts.
 - A session the provider refuses for a usage limit ends `paused`, with the reset time in the marker
   (`until=`), and does not count as an attempt ([ADR 0008](adr/0008-a-usage-limit-pauses-the-run-instead-of-failing-it.md)).
   The card goes back to the `when` Status, the rest of the tick starts no agent session, and after the

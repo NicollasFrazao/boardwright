@@ -41,11 +41,14 @@ const limitsOverride = {
 /** Where the implement stage claims an item, and where board hygiene moves a parent that started. */
 const IN_PROGRESS = 'In Progress';
 
+/** Where a pull request waits for review, and where the conclude stage parks an umbrella for a person. */
+const IN_REVIEW = 'In review';
+
 const implementStage = z.object({
   id: z.literal('implement'),
   when: z.object({ status: statusName }).prefault({ status: 'Ready' }),
   claim: z.object({ status: statusName }).prefault({ status: IN_PROGRESS }),
-  done: z.object({ status: statusName }).prefault({ status: 'In review' }),
+  done: z.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   blocked: z.object({ status: statusName }).prefault({ status: 'Todo' }),
   context: z.object({
     phase: phase.default('E'),
@@ -60,7 +63,7 @@ const implementStage = z.object({
 
 const reviewStage = z.object({
   id: z.literal('review'),
-  when: z.object({ status: statusName }).prefault({ status: 'In review' }),
+  when: z.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   context: z.object({
     phase: phase.default('R'),
     agent: z.string().min(1).default('code-reviewer'),
@@ -80,7 +83,7 @@ const reviewStage = z.object({
 
 const addressFeedbackStage = z.object({
   id: z.literal('address-feedback'),
-  when: z.object({ status: statusName }).prefault({ status: 'In review' }),
+  when: z.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   context: z.object({
     phase: phase.default('E'),
     agent: z.string().min(1).default('feature-developer'),
@@ -108,12 +111,15 @@ const refineStage = z.object({
   ...limitsOverride,
 }).strict();
 
-/** Checks an umbrella issue's scope once its sub-issues are closed, and closes it when all of it is met (ADR 0009). */
+/**
+ * Checks an umbrella issue's scope once its sub-issues are closed, and closes it when all of it is met (ADR 0009).
+ * Gaps park the card in In review: every stage that starts there needs a pull request, which an umbrella never has.
+ */
 const concludeStage = z.object({
   id: z.literal('conclude'),
   when: z.object({ status: statusName }).prefault({ status: IN_PROGRESS }),
   done: z.object({ status: statusName }).prefault({ status: 'Done' }),
-  blocked: z.object({ status: statusName }).prefault({ status: 'Todo' }),
+  blocked: z.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   context: z.object({
     phase: phase.default('V'),
     agent: z.string().min(1).default('code-reviewer'),
@@ -157,7 +163,7 @@ const DEFAULT_MERGE_ROUNDS = 10;
 
 const mergeStage = z.object({
   id: z.literal('merge'),
-  when: z.object({ status: statusName }).prefault({ status: 'In review' }),
+  when: z.object({ status: statusName }).prefault({ status: IN_REVIEW }),
 
   /** `auto` merges when the policy passes; `agent` also asks a gatekeeper agent, which can veto, never force. */
   mode: z.enum([
@@ -208,7 +214,7 @@ const variableName = z.string().regex(
 
 const verifyStage = z.object({
   id: z.literal('verify'),
-  when: z.object({ status: statusName }).prefault({ status: 'In review' }),
+  when: z.object({ status: statusName }).prefault({ status: IN_REVIEW }),
 
   /** Installs and builds first, with the network limited to `provider.sandbox.allowedDomains`. */
   prepare: command.optional(),
@@ -281,7 +287,7 @@ const boardHygiene = z.object({
     ]),
     started: z.array(statusName).default([
       IN_PROGRESS,
-      'In review',
+      IN_REVIEW,
     ]),
     status: statusName.default(IN_PROGRESS),
   }).strict().prefault({}),

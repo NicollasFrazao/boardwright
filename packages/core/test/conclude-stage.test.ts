@@ -214,7 +214,7 @@ describe('the conclude stage', () => {
     });
 
     expect(world.repoHost.createdIssues).toEqual([]);
-    expect(world.board.statusOf('item-7')).toBe('Todo');
+    expect(world.board.statusOf('item-7')).toBe('In review');
   });
 
   it('does not check the same set of sub-issues twice, and checks again once a new one closes', async () => {
