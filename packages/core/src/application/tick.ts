@@ -321,6 +321,7 @@ async function handleItem(
       'provider-paused',
       undefined,
     ).action : planned.plan.action,
+    stage.config,
     state.slots,
   );
 
@@ -365,11 +366,23 @@ function needsAgent(
   return action.kind === 'run' && runsAnAgent(stage);
 }
 
+/**
+ * The action, or `deferred` when it needs a run slot and none is left.
+ *
+ * @remarks
+ * The merge stage's policy check takes no slot: it is a few reads and at most a merge call, and it runs
+ * again on every new head or review, so with one slot it would hold back the agent runs (#176).
+ */
 function takeSlot(
   action: PlannedAction,
+  stage: StageConfig,
   slots: { remaining: number },
 ): PlannedAction {
-  if (action.kind !== 'run') {
+  if (
+    action.kind !== 'run'
+    || (stage.id === 'merge'
+    && !runsAnAgent(stage))
+  ) {
     return action;
   }
 
