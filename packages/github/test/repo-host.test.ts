@@ -951,6 +951,26 @@ describe('GitHubRepoHost: feedback', () => {
             },
           ],
         },
+        reviews: {
+          nodes: [
+            {
+              body: '<!-- boardwright:review v=1 verdict=approve head=abc1234 -->',
+              author: { login: 'pipeline-bot' },
+              commit: { oid: 'abc1234' },
+            },
+            {
+              body: '<!-- boardwright:review v=1 verdict=changes head=abc1234 -->\nRefuse a `/` in room names.',
+              author: { login: 'pipeline-bot' },
+              commit: { oid: 'abc1234' },
+            },
+            {
+              // Someone else's change request is in a thread or not at all; it is not the pipeline's.
+              body: '<!-- boardwright:review v=1 verdict=changes head=abc1234 -->',
+              author: { login: 'someone' },
+              commit: { oid: 'abc1234' },
+            },
+          ],
+        },
         reviewThreads: {
           nodes: [
             {
@@ -1018,6 +1038,7 @@ describe('GitHubRepoHost: feedback', () => {
       9,
     )).toEqual({
       verifyFailure: '<!-- boardwright:verify v=1 result=failed head=abc1234 -->\n`make e2e` exited with 2.',
+      reviewChanges: '<!-- boardwright:review v=1 verdict=changes head=abc1234 -->\nRefuse a `/` in room names.',
       threads: [
         {
           id: 'PRRT_1',
@@ -1047,7 +1068,7 @@ describe('GitHubRepoHost: feedback', () => {
     });
   });
 
-  it('returns no feedback for a pull request without checks, whose head passed verify, or that cannot be read', async () => {
+  it('returns no feedback for a pull request without checks, whose head passed verify and the review approved, or that cannot be read', async () => {
     const { host } = hostWith([
       feedbackRoute({
         headRefOid: 'abc1234',
@@ -1060,6 +1081,25 @@ describe('GitHubRepoHost: feedback', () => {
             {
               body: '<!-- boardwright:verify v=1 result=passed head=abc1234 -->',
               author: { login: 'pipeline-bot' },
+            },
+          ],
+        },
+        reviews: {
+          nodes: [
+            {
+              body: '<!-- boardwright:review v=1 verdict=changes head=old0000 -->',
+              author: { login: 'pipeline-bot' },
+              commit: { oid: 'old0000' },
+            },
+            {
+              body: '<!-- boardwright:review v=1 verdict=changes head=abc1234 -->',
+              author: { login: 'pipeline-bot' },
+              commit: { oid: 'abc1234' },
+            },
+            {
+              body: '<!-- boardwright:review v=1 verdict=approve head=abc1234 -->',
+              author: { login: 'pipeline-bot' },
+              commit: { oid: 'abc1234' },
             },
           ],
         },

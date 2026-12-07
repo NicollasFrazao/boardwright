@@ -307,7 +307,7 @@ export function buildFeedbackPrompt(input: FeedbackPromptInput): string {
     '',
     '## Rules',
     '',
-    '1. Fix what the review threads, the failing checks and a failed verify below point at, and nothing else.',
+    '1. Fix what the review threads, the review asking for changes, the failing checks and a failed verify below point at, and nothing else.',
     '2. Run the repository\'s local quality gate and fix every finding before you finish.',
     `3. Commit on \`${workspace.branch}\`. Do not push, do not rewrite history and do not reply on GitHub: the pipeline checks your commits, pushes them and resolves the threads you addressed.`,
     `4. Never change these paths; a change to any of them discards the run: ${deniedPaths}.`,
@@ -328,6 +328,10 @@ export function buildFeedbackPrompt(input: FeedbackPromptInput): string {
       'Failing checks:',
       ...checks,
     ] : [],
+    ...feedback.reviewChanges === undefined ? [] : [
+      'The pipeline\'s review of this head asks for changes; its findings are below, including line comments GitHub could not place on the diff:',
+      fenced(feedback.reviewChanges),
+    ],
     ...feedback.verifyFailure === undefined ? [] : [
       'The verify stage ran the repository\'s check against the running application, and it failed:',
       fenced(feedback.verifyFailure),
