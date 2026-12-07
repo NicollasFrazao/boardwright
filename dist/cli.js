@@ -27387,11 +27387,12 @@ var limitsOverride = {
   maxAttempts: external_exports.int().positive().optional()
 };
 var IN_PROGRESS = "In Progress";
+var IN_REVIEW = "In review";
 var implementStage = external_exports.object({
   id: external_exports.literal("implement"),
   when: external_exports.object({ status: statusName }).prefault({ status: "Ready" }),
   claim: external_exports.object({ status: statusName }).prefault({ status: IN_PROGRESS }),
-  done: external_exports.object({ status: statusName }).prefault({ status: "In review" }),
+  done: external_exports.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   blocked: external_exports.object({ status: statusName }).prefault({ status: "Todo" }),
   context: external_exports.object({
     phase: phase.default("E"),
@@ -27405,7 +27406,7 @@ var implementStage = external_exports.object({
 }).strict();
 var reviewStage = external_exports.object({
   id: external_exports.literal("review"),
-  when: external_exports.object({ status: statusName }).prefault({ status: "In review" }),
+  when: external_exports.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   context: external_exports.object({
     phase: phase.default("R"),
     agent: external_exports.string().min(1).default("code-reviewer"),
@@ -27423,7 +27424,7 @@ var reviewStage = external_exports.object({
 }).strict();
 var addressFeedbackStage = external_exports.object({
   id: external_exports.literal("address-feedback"),
-  when: external_exports.object({ status: statusName }).prefault({ status: "In review" }),
+  when: external_exports.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   context: external_exports.object({
     phase: phase.default("E"),
     agent: external_exports.string().min(1).default("feature-developer"),
@@ -27453,7 +27454,7 @@ var concludeStage = external_exports.object({
   id: external_exports.literal("conclude"),
   when: external_exports.object({ status: statusName }).prefault({ status: IN_PROGRESS }),
   done: external_exports.object({ status: statusName }).prefault({ status: "Done" }),
-  blocked: external_exports.object({ status: statusName }).prefault({ status: "Todo" }),
+  blocked: external_exports.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   context: external_exports.object({
     phase: phase.default("V"),
     agent: external_exports.string().min(1).default("code-reviewer"),
@@ -27486,7 +27487,7 @@ var DEFAULT_MAX_CHANGED_LINES = 400;
 var DEFAULT_MERGE_ROUNDS = 10;
 var mergeStage = external_exports.object({
   id: external_exports.literal("merge"),
-  when: external_exports.object({ status: statusName }).prefault({ status: "In review" }),
+  when: external_exports.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   /** `auto` merges when the policy passes; `agent` also asks a gatekeeper agent, which can veto, never force. */
   mode: external_exports.enum([
     "auto",
@@ -27527,7 +27528,7 @@ var variableName = external_exports.string().regex(
 );
 var verifyStage = external_exports.object({
   id: external_exports.literal("verify"),
-  when: external_exports.object({ status: statusName }).prefault({ status: "In review" }),
+  when: external_exports.object({ status: statusName }).prefault({ status: IN_REVIEW }),
   /** Installs and builds first, with the network limited to `provider.sandbox.allowedDomains`. */
   prepare: command.optional(),
   /**
@@ -27583,7 +27584,7 @@ var boardHygiene = external_exports.object({
     ]),
     started: external_exports.array(statusName).default([
       IN_PROGRESS,
-      "In review"
+      IN_REVIEW
     ]),
     status: statusName.default(IN_PROGRESS)
   }).strict().prefault({})
@@ -28278,7 +28279,7 @@ async function inferField(pass, field) {
   }
 }
 async function startParents(pass) {
-  const rule = pass.dependencies.config.board.parents;
+  const rule = parentRule(pass.dependencies.config);
   for (const {
     parent,
     child
@@ -28303,6 +28304,17 @@ async function startParents(pass) {
       )
     );
   }
+}
+function parentRule(config2) {
+  const rule = config2.board.parents;
+  const parked = config2.stages.flatMap((stage2) => stage2.id === "conclude" && stage2.blocked.status !== rule.status ? [stage2.blocked.status] : []);
+  return {
+    ...rule,
+    notStarted: [.../* @__PURE__ */ new Set([
+      ...rule.notStarted,
+      ...parked
+    ])]
+  };
 }
 function isAllowed(pass, issue2) {
   return isAllowedRepository(
