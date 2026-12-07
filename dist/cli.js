@@ -39314,7 +39314,7 @@ function jsonLogger(environment) {
 }
 
 // package.json
-var package_default = { version: "0.1.18" };
+var package_default = { version: "0.1.19" };
 
 // packages/runner/src/cli.ts
 function hasCode(error62, code) {
