@@ -5,7 +5,7 @@ agent role — refine, implement, review, address feedback, and optionally merge
 boardwright moves cards through that flow the way a person would: on a branch, through a pull request,
 under your rulesets and required checks.
 
-> **Status: v0.1.18, early.** The refine, implement, review and address-feedback stages have run end to
+> **Status: v0.1.19, early.** The refine, implement, review and address-feedback stages have run end to
 > end with a real agent on the local runner: [#49](https://github.com/NicollasFrazao/boardwright/issues/49)
 > went from a plan to [#52](https://github.com/NicollasFrazao/boardwright/pull/52), reviewed, fixed and
 > approved. The Action and the merge stage have not yet run with a real agent. The roadmap is
