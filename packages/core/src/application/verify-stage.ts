@@ -9,6 +9,7 @@ import {
   type StageOutcome,
 } from './implement-stage.ts';
 import type {
+  CommitStatus,
   Issue,
   PullRequest,
   ShellPort,
@@ -46,6 +47,12 @@ const START_LOG_LINES = 50;
 const MAX_OUTPUT_CHARACTERS = 12_000;
 
 const SHORT_SHA_LENGTH = 7;
+
+/** The commit status the stage sets on the head it verified, which a ruleset can require. */
+const VERIFY_STATUS_CONTEXT = 'boardwright/verify';
+
+/** GitHub's longest commit status description. */
+const MAX_STATUS_DESCRIPTION_LENGTH = 140;
 
 /** Markdown's shortest code fence. */
 const MIN_FENCE_LENGTH = 3;
@@ -119,9 +126,25 @@ export async function runVerifyStage(
       }),
     );
 
+    const statusProblem = await setVerifyStatus(
+      dependencies,
+      {
+        repository,
+        sha: pullRequest.headSha,
+        context: VERIFY_STATUS_CONTEXT,
+        state: verdict === 'passed' ? 'success' : 'failure',
+        description: statusDescription({
+          command,
+          result,
+          verdict,
+          timeoutMs: run.timeoutMs,
+        }),
+      },
+    );
+
     return outcome(
       'succeeded',
-      `Verified ${pullRequest.url} at ${shortSha(pullRequest.headSha)}: ${verdict}.`,
+      `Verified ${pullRequest.url} at ${shortSha(pullRequest.headSha)}: ${verdict}.${statusProblem}`,
     );
   } finally {
     await dependencies.workspaces.dispose(workspace);
@@ -285,6 +308,43 @@ function verifyComment(input: {
     '',
     '</details>',
   ].join('\n');
+}
+
+/**
+ * Sets the verify status on the head; resolves why it could not, to add to the run's detail, or `''`.
+ *
+ * @remarks
+ * The comment already recorded the result, and it stays what the merge policy and address-feedback read,
+ * so a repository whose App lacks `statuses: write` keeps working without the status.
+ */
+async function setVerifyStatus(
+  dependencies: VerifyStageDependencies,
+  status: CommitStatus,
+): Promise<string> {
+  try {
+    await dependencies.repoHost.setCommitStatus(status);
+
+    return '';
+  } catch (error) {
+    return ` The ${status.context} status was not set: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/** The status's one line: `make e2e passed`, `npm ci (prepare) exited with 1`. */
+function statusDescription(input: {
+  readonly command: string;
+  readonly result: ShellResult;
+  readonly verdict: VerifyResult;
+  readonly timeoutMs: number;
+}): string {
+  const description = `${input.command} ${input.verdict === 'passed' ? 'passed' : endOf(input)}`;
+
+  return description.length > MAX_STATUS_DESCRIPTION_LENGTH
+    ? `${description.slice(
+      0,
+      MAX_STATUS_DESCRIPTION_LENGTH - 1,
+    )}…`
+    : description;
 }
 
 function endOf(input: {

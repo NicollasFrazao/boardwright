@@ -1,6 +1,6 @@
 # 0006. The verify stage runs the config's commands locally, in a sandbox, and their exit code decides
 
-- Status: accepted
+- Status: accepted; the result also goes out as a commit status since [#124](https://github.com/NicollasFrazao/boardwright/issues/124) (see "Amendment")
 - Date: 2026-12-05
 - Issue: [#116](https://github.com/NicollasFrazao/boardwright/issues/116)
 - Relates to: [0001](./0001-github-as-the-state-store.md) (a new marker), [0003](./0003-deterministic-merge-policy.md) (a new policy condition)
@@ -63,6 +63,20 @@ staging environment, and a staging deploy would put deploy credentials in the ru
   `npm run preview`). A repository whose application only runs in Docker cannot use the stage yet.
 - The runner's machine needs bubblewrap, socat and ripgrep on Linux; `doctor` reports what is missing.
 - A second public marker (`boardwright:verify v=1`) is part of the contract between runner versions.
-- Debt: the result is not a commit status or check run (that needs `statuses: write` on the App);
-  the agent's browser evidence is not built; the Action does not run `verify`
-  ([tech-debt.md](../tech-debt.md), TD-16 to TD-18).
+- Debt: the agent's browser evidence is not built; the Action does not run `verify`
+  ([tech-debt.md](../tech-debt.md), TD-16 and TD-18).
+
+## Amendment (2026-12-07, #124)
+
+The comment alone did not show among the pull request's checks, so a ruleset could not require it. After
+posting the comment, the stage also sets a commit status on the verified head: context
+`boardwright/verify`, state `success` or `failure`, and one line (`make e2e passed`,
+`composer install (prepare) exited with 1`), as the pipeline's identity (the App needs `statuses: write`,
+which `doctor` recommends when a verify stage is configured).
+
+- The comment stays the record: it carries the output, and the merge policy and address-feedback read it,
+  so older runners and a repository whose App lacks the permission keep working.
+- A status that cannot be set (no permission) is reported in the run's detail and does not fail the run.
+- A status is not a marker: nothing in the pipeline reads it back, so it adds nothing to the contract
+  between runner versions (ADR 0001). Anyone with `statuses: write` can set a status with the same context,
+  which is why the policy keeps reading the marked comment, whose author is checked.

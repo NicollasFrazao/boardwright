@@ -436,7 +436,7 @@ describe('GitHubRepoHost: repository and pull requests', () => {
 });
 
 describe('GitHubRepoHost: the pipeline\'s actor', () => {
-  it('posts comments and resolves threads as the actor, and reads with the main token', async () => {
+  it('posts comments, resolves threads and sets statuses as the actor, and reads with the main token', async () => {
     const replay = new GitHubReplay([
       {
         method: 'POST',
@@ -449,6 +449,12 @@ describe('GitHubRepoHost: the pipeline\'s actor', () => {
         path: '/graphql',
         query: 'resolveReviewThread',
         body: { data: { resolveReviewThread: { thread: { id: 'PRRT_1' } } } },
+      },
+      {
+        method: 'POST',
+        path: '/repos/acme/app/statuses/abc1234',
+        status: 201,
+        body: { id: 2 },
       },
       {
         method: 'GET',
@@ -499,9 +505,24 @@ describe('GitHubRepoHost: the pipeline\'s actor', () => {
       'PRRT_1',
     );
 
+    await host.setCommitStatus({
+      repository: 'acme/app',
+      sha: 'abc1234',
+      context: 'boardwright/verify',
+      state: 'failure',
+      description: 'make e2e exited with 2',
+    });
+
     await host.getIssue(ISSUE);
 
+    expect(replay.nth(2).body).toEqual({
+      context: 'boardwright/verify',
+      state: 'failure',
+      description: 'make e2e exited with 2',
+    });
+
     expect(authorizations).toEqual([
+      'app:token app-token',
       'app:token app-token',
       'app:token app-token',
       'main:token main-token',

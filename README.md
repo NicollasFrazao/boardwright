@@ -297,6 +297,11 @@ runner, which needs bubblewrap, socat and ripgrep on Linux; `doctor` says what i
 The check decides alone, so make it repeatable: install from the lockfile in `prepare`, build the database
 and the data it needs from scratch, and depend on no outside service.
 
+The result also shows among the pull request's checks as the `boardwright/verify` commit status, set as
+the pipeline's identity (the App needs `statuses: write`; `doctor` warns when it is missing). To make it
+a required check, add `boardwright/verify` to the "Require status checks to pass" rule of the branch's
+ruleset; the merge stage itself goes by `require.verify` either way.
+
 ### The merge stage
 
 Off unless the config lists it. The policy is plain code, the same for every provider, and reads the

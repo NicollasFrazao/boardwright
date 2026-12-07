@@ -44,8 +44,8 @@ the people who could have made the change themselves.
   stored by boardwright, and its installation tokens last an hour; the key's variable is removed from the
   agent's environment, and the agent's sandbox denies reading `~/.config/boardwright`.
 - **The App writes as the pipeline:** with an App, the run markers, the plan, the sub-issues a plan splits
-  an issue into, the conclude reports and the umbrella issue they close, the notices, the reviews and the
-  resolved threads go out as `<app>[bot]`. The conclude stage only reads the default branch, and closes
+  an issue into, the conclude reports and the umbrella issue they close, the notices, the reviews, the
+  resolved threads and the `boardwright/verify` commit status go out as `<app>[bot]`. The conclude stage only reads the default branch, and closes
   an issue only when its agent reported every criterion met with evidence; `unclear` never closes. The sub-issues
   carry no trigger label: a label the App added would not count anyway (the App has no triage role), so
   releasing them stays with a person; the board, the push and the pull request stay on the main
@@ -152,7 +152,9 @@ before it, it still cannot do:
   credential in reach of the script, it carries none of the runner's; whatever `passEnvironment` hands
   the script, it can print.
 - **Result.** Recorded with a `boardwright:verify` marker that counts only from the pipeline's
-  identities, so a comment cannot fake a pass.
+  identities, so a comment cannot fake a pass. The `boardwright/verify` commit status set next to it is
+  for people and rulesets; the merge policy never reads it, because anyone with `statuses: write` on the
+  repository can set a status with that name.
 
 ## Releases
 

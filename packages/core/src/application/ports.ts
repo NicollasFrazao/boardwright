@@ -192,6 +192,19 @@ export interface SubIssue {
   readonly closedAs: 'completed' | 'not-planned' | undefined;
 }
 
+/** A commit status the pipeline sets on a pull request's head, as a check a ruleset can require. */
+export interface CommitStatus {
+  readonly repository: string;
+  readonly sha: string;
+
+  /** The status's name among the checks, `boardwright/verify`. */
+  readonly context: string;
+  readonly state: 'success' | 'failure';
+
+  /** One line shown next to the status. */
+  readonly description: string;
+}
+
 /** Issues, comments and pull requests on the repository host. */
 export interface RepoHostPort {
   getIssue(ref: IssueRef): Promise<Issue>;
@@ -249,6 +262,9 @@ export interface RepoHostPort {
 
   /** Posts a review that only comments; it never approves or requests changes. */
   submitReview(review: ReviewDraft): Promise<void>;
+
+  /** Sets a commit status on a commit, as the pipeline's identity. */
+  setCommitStatus(status: CommitStatus): Promise<void>;
 }
 
 /** A checkout prepared for one run. */
