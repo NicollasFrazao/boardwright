@@ -34,7 +34,7 @@
     "@commitlint/config-conventional": "21.2.4",
     "@eslint/js": "10.0.1",
     "@stylistic/eslint-plugin": "6.0.1",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "dependency-cruiser": "18.9.0",
     "esbuild": "0.28.2",
